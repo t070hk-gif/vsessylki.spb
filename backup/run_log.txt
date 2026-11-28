@@ -36515,3 +36515,4 @@
 28.11 19:40:01 запуск health_check.py
 28.11 19:40:01 запуск live_watcher.py
 28.11 19:40:01 запуск post_schedule.py
+28.11 19:41:01 запуск live_watcher.py
