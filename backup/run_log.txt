@@ -37485,3 +37485,4 @@
 29.11 19:25:00 запуск live_watcher.py
 29.11 19:26:00 запуск post_schedule.py
 29.11 19:26:00 запуск live_watcher.py
+29.11 19:27:00 запуск live_watcher.py
