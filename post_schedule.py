@@ -193,6 +193,38 @@ def fetch_schedule_html(tournament_id: int, month: int = None) -> str:
     return fetch_with_retry(url)
 
 
+
+def fetch_schedule_matches(tournament_id: int, month: int = None) -> list:
+    """fhspb.ru без Month отдаёт не больше 100 матчей, конец месяца пропадает."""
+    if month is not None:
+        return parse_matches(fetch_schedule_html(tournament_id, month=month))
+    now = datetime.now()
+    months = []
+    for delta in (-1, 0, 1):
+        m = now.month + delta
+        if m < 1:
+            m += 12
+        elif m > 12:
+            m -= 12
+        months.append(m)
+    seen, out = set(), []
+    for mon in months:
+        try:
+            rows = parse_matches(fetch_schedule_html(tournament_id, month=mon))
+        except Exception as e:
+            print(f"[WARN] расписание {tournament_id} месяц {mon}: {e}")
+            continue
+        for row in rows:
+            mid = row.get("match_id")
+            if mid in seen:
+                continue
+            seen.add(mid)
+            out.append(row)
+    if not out:
+        return parse_matches(fetch_schedule_html(tournament_id))
+    return out
+
+
 def clean_score(raw_score: str) -> str:
     """
     fhspb.ru для ещё не сыгранных матчей кладёт в ячейку счёта не пустую
@@ -1834,7 +1866,7 @@ def process_tournament(age: str, group: str, tournament_type: str, tournament_id
 
     _from_spb = False
     try:
-        matches = parse_matches(fetch_schedule_html(tournament_id, month=month))
+        matches = fetch_schedule_matches(tournament_id, month=month)
     except Exception as fhspb_error:
         matches = _spb_fallback_matches(age, group, tournament_type, tournament_id)
         if matches is None:
