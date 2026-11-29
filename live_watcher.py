@@ -151,7 +151,7 @@ def run_once(dry_run: bool) -> None:
                     sched.edit_media(existing["message_id"], img, caption, entry.get("topic_id"))
                     existing["image_fp"] = img_fp
                 else:
-                    sched.edit_caption(existing["message_id"], caption)
+                    sched.edit_caption(existing["message_id"], caption, topic_id=entry.get("topic_id"))
                 existing["caption"] = caption
                 sched.save_state(state)
                 updated_count += 1

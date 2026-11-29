@@ -28,8 +28,8 @@ keyboard = {"inline_keyboard": [
     [{"text": "📺 СКА — Динамо", "url": video}, {"text": "📋 Протокол", "url": protocol}],
     [{"text": "📺 СКА СЛ — Динамо Юниор", "url": video}, {"text": "📋 Протокол", "url": protocol}],
     [{"text": "📺 Северсталь — СКА Стрельна", "url": video}],
-    [{"text": "🔔 Подписаться", "url": "https://t.me/hockeyjunior_spb"},
-     {"text": "↗️ Поделиться", "url": "https://t.me/share/url?url=https://t.me/hockeyjunior_spb"}],
+    [{"text": "🔔 Подписаться", "url": "https://t.me/vsesylki_spb"},
+     {"text": "↗️ Поделиться", "url": "https://t.me/share/url?url=https://t.me/vsesylki_spb"}],
 ]}
 with open(image, "rb") as fh:
     r = requests.post(f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendPhoto",

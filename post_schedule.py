@@ -76,7 +76,7 @@ except ImportError:
 
 from config import TG_BOT_TOKEN  # секреты — в config.json
 from config import TG_CHAT_ID
-TG_CHANNEL_USERNAME = "hockeyjunior_spb"  # для прямых ссылок на посты (t.me/<username>/<тема>/<номер>)
+TG_CHANNEL_USERNAME = "vsesylki_spb"  # для прямых ссылок на посты (t.me/<username>/<тема>/<номер>)
 
 BANNERS_DIR = Path(__file__).parent / "banners"
 STATE_FILE = Path(__file__).parent / "posted_days.json"

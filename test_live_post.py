@@ -28,8 +28,8 @@ keyboard = {"inline_keyboard": [
     [{"text": "▶️ СКА — Динамо", "url": video}, {"text": "📋 Протокол", "url": protocol}],
     [{"text": "🔴 LIVE · СКА СЛ — Динамо Юниор", "url": video}],
     [{"text": "▶️ 19:00 · Северсталь — СКА Стрельна", "url": video}],
-    [{"text": "🔔 Подписаться", "url": "https://t.me/hockeyjunior_spb"},
-     {"text": "↗️ Поделиться", "url": "https://t.me/share/url?url=https://t.me/hockeyjunior_spb"
+    [{"text": "🔔 Подписаться", "url": "https://t.me/vsesylki_spb"},
+     {"text": "↗️ Поделиться", "url": "https://t.me/share/url?url=https://t.me/vsesylki_spb"
                                      "&text=%F0%9F%8F%92%20%D0%A0%D0%B5%D0%B7%D1%83%D0%BB%D1%8C%D1%82%D0%B0%D1%82%D1%8B"}],
 ]}
 with open(image, "rb") as fh:
