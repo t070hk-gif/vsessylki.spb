@@ -297,6 +297,11 @@ LOCAL_LOGOS_DIR = Path(__file__).parent / "logos_local"
 # Некоторых команд нет в базе spb.fhr.ru (нет логотипа вообще) —
 # для них логотип берём из локальной папки logos_local/ вместо сайта.
 LOCAL_LOGO_OVERRIDES = {
+    "СШ №1": "ssh_nr1.png",
+    "СШ №1 Московского района": "ssh_nr1.png",
+    "СШ № 1 МОСКОВСКОГО РАЙОНА": "ssh_nr1.png",
+    "СШОР №1": "ssh_nr1.png",
+    "СШОР №1 Московского района": "ssh_nr1.png",
     "Красные Тигры": "krasnye_tigry.jpeg",
     'ХК "Звезда Юго-Запад"': "zvezda_yugo_zapad.jpeg",
     "Колпино": "kolpino.png",

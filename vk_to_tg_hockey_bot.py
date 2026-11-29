@@ -2533,5 +2533,25 @@ def parse_video_title(title, *args, **kwargs):
     return r
 
 
+# === share_inline v1: ответы на inline «Поделиться» ===
+# getUpdates по-прежнему читает только этот процесс, но теперь фоновым потоком
+# (long polling): inline-запросы отвечаются сразу, остальные апдейты идут в
+# process_admin_messages как раньше. Режим --once (облако) — без потока.
+_get_telegram_updates_direct = get_telegram_updates
+
+
+def get_telegram_updates(offset: int) -> list:
+    try:
+        import share_inline
+    except Exception as e:
+        print(f"[WARN] share_inline не загрузился: {type(e).__name__}")
+        return _get_telegram_updates_direct(offset)
+    if "--once" not in sys.argv:
+        share_inline.ensure_poller(TG_BOT_TOKEN, offset, _role_allows_run)
+        return share_inline.drain()
+    return share_inline.filter_inline(TG_BOT_TOKEN, _get_telegram_updates_direct(offset))
+# === /share_inline v1 ===
+
+
 if __name__ == "__main__":
     main()

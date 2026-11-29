@@ -128,14 +128,20 @@ def current_problems():
             problems["vkbot"] = ("VK-бот не запущен (видео не подхватываются)", 0, "VK-бот снова работает")
     except Exception:
         pass
-    # stability: частые error 5 = токен мёртв
-    auth_errs = _vk_auth_errors_recent(90)
-    if auth_errs >= 15:
-        problems["vk_token"] = (
-            f"VK-токен сыпется (error 5 ×{auth_errs} за ~1.5 ч). Запусти get_vk_token.py",
-            0,
-            "VK-токен снова работает",
-        )
+    # stability: частые error 5 = токен мёртв.
+    # В режиме public личный токен не используется — не предупреждаем.
+    try:
+        _mode = (json.loads((BASE / "config.json").read_text(encoding="utf-8")).get("vk_mode") or "").strip().lower()
+    except Exception:
+        _mode = ""
+    if _mode != "public":
+        auth_errs = _vk_auth_errors_recent(90)
+        if auth_errs >= 15:
+            problems["vk_token"] = (
+                f"VK-токен сыпется (error 5 ×{auth_errs} за ~1.5 ч). Запусти get_vk_token.py",
+                0,
+                "VK-токен снова работает",
+            )
     for key, (name, url) in SITES.items():
         if not reachable(url):
             problems[f"site_{key}"] = (f"{name} не отвечает", SITE_DOWN_MIN, f"{name} снова отвечает")

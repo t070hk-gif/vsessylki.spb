@@ -2204,5 +2204,50 @@ def _run(args) -> None:
     print("\nГотово.")
 
 
+# === share_inline v1: «Поделиться» = баннер + подпись (inline-режим) ===
+# Кнопка «Поделиться» открывает выбор чата и отправляет туда сам пост
+# (картинка + подпись) через inline-режим бота. Пока Inline Mode у бота не
+# включён в @BotFather — остаётся прежняя кнопка-ссылка.
+# file_id и подпись запоминаются из ответов Telegram на sendPhoto /
+# sendAnimation / editMessageCaption / editMessageMedia (share_posts.json).
+import share_inline as _share_inline
+
+
+class _ShareRequests:
+    _METHODS = ("/sendPhoto", "/sendAnimation", "/editMessageCaption", "/editMessageMedia")
+
+    def __init__(self, real):
+        self._real = real
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+    def post(self, url, *args, **kwargs):
+        resp = self._real.post(url, *args, **kwargs)
+        try:
+            if str(url).endswith(self._METHODS):
+                _share_inline.remember_response(str(url).rsplit("/", 1)[-1], resp.json(), only_chat=TG_CHAT_ID)
+        except Exception:
+            pass
+        return resp
+
+
+if not isinstance(requests, _ShareRequests):
+    requests = _ShareRequests(requests)
+
+_build_share_buttons_link = _build_share_buttons
+
+
+def _build_share_buttons(topic_id, message_id):
+    try:
+        if _share_inline.inline_enabled(TG_BOT_TOKEN):
+            sid = _share_inline.sid_for(TG_CHAT_ID, message_id, topic_id)
+            return json.dumps(_share_inline.post_markup(sid), ensure_ascii=False)
+    except Exception as e:
+        print(f"[WARN] share: оставляю кнопку-ссылку ({_share_inline._safe(e, TG_BOT_TOKEN)})")
+    return _build_share_buttons_link(topic_id, message_id)
+# === /share_inline v1 ===
+
+
 if __name__ == "__main__":
     main()
