@@ -37459,3 +37459,4 @@
 29.11 19:10:00 запуск health_check.py
 29.11 19:10:00 запуск post_schedule.py
 29.11 19:10:00 запуск live_watcher.py
+29.11 19:11:00 запуск live_watcher.py
