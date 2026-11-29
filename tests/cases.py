@@ -491,8 +491,15 @@ def test_vk_service_key():
     assert bot.get_valid_access_token({}) == ("envkey1234567890", {})
 
     answers[:] = [{"error": {"error_code": 5, "error_msg": "User authorization failed: invalid access_token (4)."}}]
-    with quiet():
-        assert bot.vk_get_wall_posts("envkey1234567890", 1) == []
+    public_calls = []
+    _orig_public_wall = bot.vk_public.vk_get_wall_posts
+    bot.vk_public.vk_get_wall_posts = lambda gid, cnt: (public_calls.append(gid), [])[1]
+    try:
+        with quiet():
+            assert bot.vk_get_wall_posts("envkey1234567890", 1) == []   # откат на открытую страницу
+    finally:
+        bot.vk_public.vk_get_wall_posts = _orig_public_wall
+    assert public_calls == [1]
     assert len(alerts) == 1 and "VK_SERVICE_KEY" in alerts[0] and "envkey1234567890" not in alerts[0]
 
     answers[:] = [{"error": {"error_code": 5, "error_msg": "bad"}}]

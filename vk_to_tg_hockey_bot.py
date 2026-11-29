@@ -2,19 +2,18 @@
 """
 Бот: пересылка расписания хоккейных игр (видео из постов ВК) в Telegram-канал.
 
-ВАЖНО: используется wall.get, а НЕ video.get — видео-трансляции приходят как
-вложения (attachments) внутри постов на стене группы, включая репосты
-(copy_history).
+Источник видео: стена сообщества (wall.get / публичные страницы) и каталог
+видео (video.get / al_video), включая вложения в репостах (copy_history).
 
-ВАЖНО про токен VK. Рекомендуемый способ — бессрочный сервисный ключ приложения
-(или токен сообщества): переменная окружения VK_SERVICE_KEY либо поле
-vk_service_key в config.json. Он не истекает и не требует входа — см. README.
-
-Запасной (старый) способ — пользовательский токен VK ID: он короткоживущий
-(~1 час, поле expires_in), скрипт обновляет его через refresh_token перед
-обращением к API. Нужен файл vk_tokens.json (его создаёт get_vk_token.py),
-в нём хранятся access_token И refresh_token. Используется, только если
-сервисный ключ не задан.
+Режим VK задаётся в config.json полем "vk_mode":
+  "public"      — без токена, открытые страницы vk.com (модуль vk_public.py);
+  "service_key" — бессрочный сервисный ключ приложения (VK_SERVICE_KEY или
+                  vk_service_key): стена через API, каталог видео и проверка
+                  «видео ещё есть» — через открытые страницы, т.к. video.get
+                  по документации VK принимает только ключ пользователя;
+  "user_token"  — пользовательский VK ID токен + refresh (как раньше).
+Если vk_mode не указан: есть сервисный ключ → service_key; есть
+vk_tokens.json → user_token; иначе public.
 
 Перед запуском:
     pip3 install requests --break-system-packages
@@ -31,6 +30,7 @@ from datetime import datetime
 from pathlib import Path
 
 import requests
+import vk_public
 
 _original_print = builtins.print
 
@@ -147,10 +147,12 @@ def save_state(state: dict) -> None:
 
 def load_tokens() -> dict:
     if not TOKEN_FILE.exists():
-        if _vk_service_key():
-            return {}          # сервисный ключ задан — пользовательский токен не нужен
-        msg = ("VK-ключ не настроен: нет ни сервисного ключа (переменная VK_SERVICE_KEY или поле "
-               f"vk_service_key в config.json), ни файла {TOKEN_FILE.name}. Как получить ключ — в README.")
+        mode = resolve_vk_mode()
+        if mode in ("public", "service_key"):
+            return {}          # пользовательский токен не нужен
+        msg = ("VK-ключ не настроен: нет ни сервисного ключа (VK_SERVICE_KEY / vk_service_key), "
+               f"ни файла {TOKEN_FILE.name}. Поставьте в config.json \"vk_mode\": \"public\" "
+               "(работа без токена) либо см. README.")
         send_admin_alert(msg)
         raise SystemExit(msg)
     return json.loads(TOKEN_FILE.read_text(encoding="utf-8"))
@@ -220,19 +222,68 @@ def refresh_access_token(tokens: dict) -> dict:
     return new_data
 
 
+def _vk_config() -> dict:
+    try:
+        return json.loads((Path(__file__).parent / "config.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
 def _vk_service_key() -> str:
     """Бессрочный сервисный ключ приложения VK (или токен сообщества): переменная окружения
-    VK_SERVICE_KEY, иначе vk_service_key из config.json. Для чтения открытых видео и стен его
-    достаточно: без входа и без продлений токена."""
+    VK_SERVICE_KEY, иначе vk_service_key из config.json."""
     return get_vk_service_key()
+
+
+def resolve_vk_mode() -> str:
+    """public | service_key | user_token — см. docstring модуля."""
+    mode = (_vk_config().get("vk_mode") or "").strip().lower()
+    if mode in ("public", "service_key", "user_token"):
+        return mode
+    if _vk_service_key():
+        return "service_key"
+    if TOKEN_FILE.exists():
+        return "user_token"
+    return "public"
+
+
+def _vk_use_public(access_token: str, video: bool = False) -> bool:
+    """True — читать открытые страницы вместо API. Для video.get это всегда так,
+    если нет пользовательского токена: сервисный ключ video.get не принимает."""
+    mode = resolve_vk_mode()
+    if mode == "public" or not (access_token or "").strip():
+        return True
+    return video and mode != "user_token"
+
+
+_VK_AUTH_ERRORS = {5, 15, 27, 28}
+
+
+def _vk_error_code(data: dict):
+    err = data.get("error") if isinstance(data, dict) else None
+    if isinstance(err, dict):
+        return err.get("error_code")
+    return None
 
 
 def get_valid_access_token(tokens: dict) -> tuple:
     """
-    Возвращает (access_token, tokens) — обновляя токен, если он истёк
-    или истекает в ближайшие 2 минуты.
-    Если задан сервисный ключ (VK_SERVICE_KEY / vk_service_key) — возвращает его (без продлений).
+    Возвращает (access_token, tokens).
+    В режиме public токен не нужен (пустая строка).
+    service_key — бессрочный ключ (VK_SERVICE_KEY / vk_service_key), без refresh.
+    user_token — обновляет access_token через refresh_token, если истекает
+    в ближайшие 2 минуты.
     """
+    tokens = tokens or {}
+    mode = resolve_vk_mode()
+    if mode == "public":
+        return "", tokens
+    if mode == "service_key":
+        key = _vk_service_key()
+        if key:
+            return key, tokens
+        print("[VK] vk_mode=service_key, но vk_service_key пуст — работаю через публичные страницы.")
+        return "", tokens
     key = _vk_service_key()
     if key:
         return key, tokens
@@ -310,6 +361,8 @@ def ensure_vk_token_valid(access_token: str) -> None:
     global _vk_validated_token
     if access_token == _vk_validated_token:
         return
+    if not (access_token or "").strip():
+        return          # режим public: ключ не нужен
     try:
         data = vk_api("groups.getById", access_token, group_ids=VK_GROUP_IDS[0])
     except (requests.RequestException, ValueError) as e:
@@ -328,9 +381,14 @@ def ensure_vk_token_valid(access_token: str) -> None:
 
 def vk_get_wall_posts(access_token: str, group_id: int, count: int = POSTS_PER_CHECK) -> list:
     """Получить последние посты со стены группы ВК."""
+    if _vk_use_public(access_token):
+        return vk_public.vk_get_wall_posts(group_id, count)
     data = vk_api("wall.get", access_token, owner_id=-abs(group_id), count=count)
     if "error" in data:
         print(f"[VK API error] group {group_id}: {data['error'].get('error_code')} {data['error'].get('error_msg')}")
+        if _vk_error_code(data) in _VK_AUTH_ERRORS:
+            print(f"[VK] wall.get недоступен по API, читаю публичную страницу club{abs(group_id)}")
+            return vk_public.vk_get_wall_posts(group_id, count)
         return []
     return data.get("response", {}).get("items", [])
 
@@ -354,10 +412,16 @@ def vk_videos_still_exist(access_token: str, video_refs: list) -> set:
     if not video_refs:
         return set()
 
+    if _vk_use_public(access_token, video=True):
+        return vk_public.vk_videos_still_exist(video_refs)
+
     videos_param = ",".join(f"{owner_id}_{vid}" for owner_id, vid in video_refs)
     data = vk_api("video.get", access_token, videos=videos_param)
     if "error" in data:
         print(f"[VK API error - проверка удалённых видео] {data['error'].get('error_code')} {data['error'].get('error_msg')}")
+        if _vk_error_code(data) in _VK_AUTH_ERRORS:
+            print("[VK] video.get недоступен по API, проверяю через публичные страницы")
+            return vk_public.vk_videos_still_exist(video_refs)
         # При ошибке API лучше НЕ считать видео удалёнными (безопаснее
         # ничего не удалить, чем удалить существующий пост по ошибке).
         return {vid for _, vid in video_refs}
@@ -379,9 +443,14 @@ def vk_get_group_videos(access_token: str, group_id: int, count: int = VIDEO_CAT
     отличать от "каталог реально пуст", иначе базовая линия могла бы
     ошибочно "засчитаться" ещё до того, как доступ к каталогу появился.
     """
+    if _vk_use_public(access_token, video=True):
+        return vk_public.vk_get_group_videos(group_id, count)
     data = vk_api("video.get", access_token, owner_id=-abs(group_id), count=count)
     if "error" in data:
         print(f"[VK API error - video.get] group {group_id}: {data['error'].get('error_code')} {data['error'].get('error_msg')}")
+        if _vk_error_code(data) in _VK_AUTH_ERRORS:
+            print(f"[VK] video.get каталог недоступен по API, читаю публичный каталог club{abs(group_id)}")
+            return vk_public.vk_get_group_videos(group_id, count)
         return None
     return data.get("response", {}).get("items", [])
 
@@ -2327,7 +2396,8 @@ def main() -> None:
         print(f"[FATAL] {e}")                # постоянный режим: ждём, пока ключ появится (см. цикл ниже)
         tokens = {}
     admin_state = load_admin_state()
-    print("Бот запущен. Проверка групп каждые", POLL_INTERVAL_SECONDS, "секунд.")
+    print("Бот запущен. VK-режим:", resolve_vk_mode(),
+          "Проверка групп каждые", POLL_INTERVAL_SECONDS, "секунд.")
 
     ADMIN_CHECK_INTERVAL = 10
     seconds_since_vk_check = POLL_INTERVAL_SECONDS

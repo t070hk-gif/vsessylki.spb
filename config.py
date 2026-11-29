@@ -32,6 +32,16 @@ def get_vk_service_key() -> str:
 
 VK_SERVICE_KEY = get_vk_service_key()      # для маскирования в логах
 
+
+# Необязательно: "vk_mode" = public | service_key | user_token
+#   public      — без VK-токена (рекомендуется, см. vk_public.py)
+#   service_key — бессрочный ключ из vk_service_key (стена через API; каталог видео
+#                 при отказе API читается с публичных страниц)
+#   user_token  — vk_tokens.json + refresh через get_vk_token.py
+# Если поле не задано: есть vk_service_key → service_key; есть vk_tokens.json → user_token; иначе public.
+VK_MODE = (_C.get("vk_mode") or "").strip().lower()
+
+
 # --- токены не должны попадать в логи (requests пишет полный URL в текст ошибки) ---
 import re as _re, sys as _sys
 def _redact(text):
