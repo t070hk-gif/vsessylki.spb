@@ -141,17 +141,72 @@ def patch_post_schedule(path: Path) -> str:
             f'(было _results_image {n_old}, уже заменено {n_new}); {gate_msg}')
 
 
+LW_FESTIVE_MARK = "sched._FESTIVE_DAY = bool("
+
+LW_FESTIVE_OLD = '''        print(f"[LIVE-ОБНОВЛЕНИЕ{' + баннер' if image_changed else ''}] {state_key} — {date_label}")
+        if not dry_run:
+            try:
+                if image_changed:
+                    sched.edit_media(existing["message_id"], img, caption, entry.get("topic_id"))
+                    existing["image_fp"] = img_fp
+                else:
+                    sched.edit_caption(existing["message_id"], caption, topic_id=entry.get("topic_id"))
+                existing["caption"] = caption
+                sched.save_state(state)
+                updated_count += 1
+            except Exception as e:
+                print(f"[ERROR] Не удалось обновить {state_key}: {e}")
+'''
+
+LW_FESTIVE_NEW = '''        print(f"[LIVE-ОБНОВЛЕНИЕ{' + баннер' if image_changed else ''}] {state_key} — {date_label}")
+        if not dry_run:
+            try:
+                # праздничный день: тот же признак, что в post_schedule (ролик вместо фото)
+                try:
+                    import festive as _festive
+                    sched._FESTIVE_DAY = bool(
+                        _festive.in_season(_festive.date_of(date_label)) and _festive.can_animate()
+                    )
+                except Exception:
+                    sched._FESTIVE_DAY = False
+                if image_changed:
+                    sched.edit_media(existing["message_id"], img, caption, entry.get("topic_id"))
+                    existing["image_fp"] = img_fp
+                else:
+                    sched.edit_caption(existing["message_id"], caption, topic_id=entry.get("topic_id"))
+                existing["caption"] = caption
+                sched.save_state(state)
+                updated_count += 1
+            except Exception as e:
+                print(f"[ERROR] Не удалось обновить {state_key}: {e}")
+            finally:
+                sched._FESTIVE_DAY = False
+'''
+
+
 def patch_live_watcher(path: Path) -> str:
     if not path.exists():
         return 'live_watcher.py не найден — пропуск (основной цикл всё равно подхватит)'
     t = path.read_text(encoding='utf-8')
-    if 'getattr(sched, "_day_image"' in t:
-        return 'live_watcher.py: уже пропатчен'
-    if t.count(LW_OLD) != 1:
-        return f'live_watcher.py: якорь найден {t.count(LW_OLD)} раз — не трогаю (основной цикл всё равно подхватит)'
-    path.write_text(t.replace(LW_OLD, LW_NEW, 1), encoding='utf-8')
-    return 'live_watcher.py: вызов через getattr(_day_image, fallback=_results_image)'
-
+    notes = []
+    if 'getattr(sched, "_day_image"' not in t:
+        if t.count(LW_OLD) != 1:
+            notes.append(f'якорь getattr найден {t.count(LW_OLD)} раз — не трогаю')
+        else:
+            t = t.replace(LW_OLD, LW_NEW, 1)
+            notes.append('вызов через getattr(_day_image)')
+    else:
+        notes.append('getattr уже есть')
+    if LW_FESTIVE_MARK not in t:
+        if t.count(LW_FESTIVE_OLD) != 1:
+            notes.append(f'якорь festive live найден {t.count(LW_FESTIVE_OLD)} раз — не трогаю')
+        else:
+            t = t.replace(LW_FESTIVE_OLD, LW_FESTIVE_NEW, 1)
+            notes.append('признак _FESTIVE_DAY перед edit_media')
+    else:
+        notes.append('признак _FESTIVE_DAY уже есть')
+    path.write_text(t, encoding='utf-8')
+    return 'live_watcher.py: ' + '; '.join(notes)
 
 HOUR_LINE = 'ANNOUNCE_PUBLISH_EVE_HOUR = 22  # пост на завтра после этого часа, Europe/Moscow'
 

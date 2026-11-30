@@ -149,6 +149,36 @@ def all_matches_started(day_matches, now=None):
     return all(match_started(m, now) for m in ms)
 
 
+
+def festive_mode(date_label):
+    """(in_season, can_animate) по дате поста. Нет festive.py — (False, False)."""
+    try:
+        import festive
+        d = festive.date_of(date_label)
+        if d is None:
+            return False, False
+        season = bool(festive.in_season(d))
+        return season, bool(season and festive.can_animate())
+    except Exception:
+        return False, False
+
+
+def festive_header(banner_path, date_label):
+    """Выбор шапки как в process_tournament: в сезоне с роликом — обычный баннер
+    (гирлянду наложит animate); иначе season_banner; вне сезона — без изменений."""
+    banner_path = Path(banner_path)
+    season, anim = festive_mode(date_label)
+    if not season:
+        return banner_path, False
+    if anim:
+        return banner_path, True
+    try:
+        import festive
+        return Path(festive.season_banner(banner_path, date_label)), False
+    except Exception:
+        return banner_path, False
+
+
 def _tid_from_key(state_key, day_matches):
     if day_matches and day_matches[0].get('tournament_id'):
         try:
@@ -506,6 +536,88 @@ def dry_run_mixed(out_path=None):
     return out_path
 
 
+
+def _weekday_label(date_s):
+    """'15.12.2026' -> 'Вт 15.12.2026'."""
+    try:
+        d, mo, y = date_s.split('.')
+        wd = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'][dt.date(int(y), int(mo), int(d)).weekday()]
+        return f'{wd} {date_s}'
+    except Exception:
+        return date_s
+
+
+def festive_preview(date_s='15.12.2026', out_path=None):
+    """Локальный рендер праздничного анонса на дату (без Telegram).
+
+    Шапка выбирается как в боте: если можно собрать ролик — обычный баннер, затем
+    festive.animate в MP4; если пакетов нет — season_banner (статичная гирлянда).
+    Состав пар: Львы–Армия 2011 как образец вёрстки (в hist может не быть игр на эту дату).
+    """
+    import announce_model as AM
+    import announce_banner as AB
+    import standings as ST
+
+    date_s = (date_s or '15.12.2026').strip()
+    # допускаем '15.12.2026' и 'Вт 15.12.2026'
+    parts = date_s.split()
+    date_s = parts[-1]
+    date_label = _weekday_label(date_s)
+    banner = HERE / 'banners' / '2011_groupa_champ.png'
+    if not banner.exists():
+        for c in (HERE / 'banners' / '2011_groupa_champ.png',
+                  Path('/workspace/hockeyspb-rebase/banners/2011_groupa_champ.png')):
+            if c.exists():
+                banner = c
+                break
+    if not banner.exists():
+        raise SystemExit('не найден banners/2011_groupa_champ.png')
+    header, do_anim = festive_header(banner, date_label)
+    season, can_anim = festive_mode(date_label)
+
+    games = AM.load_hist()
+    day, mo, y = date_s.split('.')
+    day0 = dt.datetime(int(y), int(mo), int(day))
+    model, scored = AM.train_until(games, day0)
+    AM.set_priors_for_season(model, games, '2026/27')
+    c1, c2 = 'СКА Серебряные Львы|2011', 'Армия СКА|2011'
+    t1, t2 = 'СКА Серебряные Львы 11', 'Армия СКА 11'
+    fx = dict(season='2026/27', comp='perv', by='2011', grp='A', tid=6573, c1=c1, c2=c2, dt=day0)
+    p3, _ = model.predict(fx)
+    official = None
+    try:
+        html = ST.official_html_for(6573)
+        official = ST.parse_official_html(html) if html else None
+    except Exception:
+        official = None
+    row = dict(time='время не объявлено', arena='Шуваловский лед',
+               team1=t1, team2=t2, pred=AM.lr100(p3), started=False, live=False,
+               s1=ST.standing_for(t1, c1, 6573, day0, games, official),
+               s2=ST.standing_for(t2, c2, 6573, day0, games, official),
+               h2h=ST.format_h2h(ST.h2h_by_season(c1, c2, day0, games)))
+    ANNOUNCE_DIR.mkdir(exist_ok=True)
+    out_path = Path(out_path or ANNOUNCE_DIR / f'festive_2011A_{y}-{mo}-{day}.png')
+    AB.render(str(header), [row], date_label,
+              'Первенство СПб 2011 г.р. · группа А', str(out_path))
+    mp4 = None
+    if do_anim:
+        try:
+            import festive
+            from PIL import Image as _Img
+            mp4 = out_path.with_name(out_path.stem + '_ny.mp4')
+            festive.animate(_Img.open(out_path), str(mp4))
+        except Exception as e:
+            print(f'[WARN] ролик не собрался ({e}) — остаётся картинка')
+            mp4 = None
+    mode = ('ролик' if mp4 else ('season_banner' if season and not can_anim else
+                                 ('вне сезона' if not season else 'шапка обычная')))
+    print('festive-preview:', out_path, 'mode', mode,
+          'season', season, 'can_animate', can_anim,
+          'header', Path(header).name, 'mp4', mp4 or '—',
+          'pred', row['pred'])
+    return out_path, mp4
+
+
 def _self_test():
     """Локальные проверки окна публикации и смены баннера, без Telegram."""
     from datetime import datetime
@@ -569,7 +681,30 @@ def _self_test():
     finally:
         g['_flag'] = orig_flag
         g['moscow_now'] = orig_now
-    print('self-test ok: publish window (МСК 22:00), per-match kickoff, mixed vs all-started')
+    # праздничный период и выбор шапки (без Telegram, ролик не обязателен)
+    try:
+        import festive  # noqa: F401
+        have_festive = True
+    except Exception:
+        have_festive = False
+    if not have_festive:
+        print('festive.py не найден — проверку праздничных дат пропускаю')
+        print('self-test ok: publish window (МСК 22:00), per-match kickoff, mixed vs all-started')
+        return
+    s15, a15 = festive_mode('Вт 15.12.2026')
+    s14, a14 = festive_mode('Пн 14.12.2026')
+    s06, a06 = festive_mode('Вс 06.12.2026')
+    s10, a10 = festive_mode('Вс 10.01.2027')
+    s11, a11 = festive_mode('Пн 11.01.2027')
+    assert s15 is True and a14 is False and s14 is False
+    assert s06 is False and s10 is True and s11 is False
+    assert a15 in (True, False)  # зависит от imageio на машине
+    dummy = Path('/tmp/festive_selftest_banner.png')
+    # если festive есть — вне сезона путь не меняется
+    dummy.write_bytes(b'x')
+    hp, anim = festive_header(dummy, 'Вс 06.12.2026')
+    assert anim is False and Path(hp) == dummy
+    print('self-test ok: publish window (МСК 22:00), per-match kickoff, mixed vs all-started, festive dates')
 
 
 
@@ -580,14 +715,19 @@ if __name__ == '__main__':
     p.add_argument('--live', action='store_true', help='устарело: плашка LIVE на всём анонсе больше не используется')
     p.add_argument('--mixed', action='store_true', help='превью смешанного дня: один LIVE со счётом, один с аналитикой')
     p.add_argument('--self-test', action='store_true')
+    p.add_argument('--festive-preview', action='store_true',
+                   help='локальный рендер праздничного анонса (без Telegram)')
+    p.add_argument('--date', default='15.12.2026', help='дата для --festive-preview, ДД.ММ.ГГГГ')
     p.add_argument('--out', default=None)
     args = p.parse_args()
     if args.self_test:
         _self_test()
-    if args.mixed:
+    if args.festive_preview:
+        festive_preview(args.date, args.out)
+    elif args.mixed:
         dry_run_mixed(args.out)
     elif args.dry_run:
         dry_run(args.out, live=args.live)
-    if not args.self_test and not args.dry_run and not args.mixed:
-        print('Укажите --dry-run, --mixed и/или --self-test (без Telegram)')
+    if not args.self_test and not args.dry_run and not args.mixed and not args.festive_preview:
+        print('Укажите --dry-run, --mixed, --festive-preview и/или --self-test (без Telegram)')
         sys.exit(1)

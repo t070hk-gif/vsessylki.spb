@@ -148,6 +148,14 @@ def run_once(dry_run: bool) -> None:
         print(f"[LIVE-ОБНОВЛЕНИЕ{' + баннер' if image_changed else ''}] {state_key} — {date_label}")
         if not dry_run:
             try:
+                # праздничный день: тот же признак, что в post_schedule (ролик вместо фото)
+                try:
+                    import festive as _festive
+                    sched._FESTIVE_DAY = bool(
+                        _festive.in_season(_festive.date_of(date_label)) and _festive.can_animate()
+                    )
+                except Exception:
+                    sched._FESTIVE_DAY = False
                 if image_changed:
                     sched.edit_media(existing["message_id"], img, caption, entry.get("topic_id"))
                     existing["image_fp"] = img_fp
@@ -158,6 +166,8 @@ def run_once(dry_run: bool) -> None:
                 updated_count += 1
             except Exception as e:
                 print(f"[ERROR] Не удалось обновить {state_key}: {e}")
+            finally:
+                sched._FESTIVE_DAY = False
         else:
             print("  (dry-run — не отправлено)")
 
