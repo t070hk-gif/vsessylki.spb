@@ -38067,3 +38067,4 @@
 30.11 09:20:00 запуск health_check.py
 30.11 09:20:00 запуск post_standings.py
 30.11 09:20:00 запуск post_schedule.py
+30.11 09:21:01 запуск live_watcher.py
