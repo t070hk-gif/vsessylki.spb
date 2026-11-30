@@ -1057,6 +1057,23 @@ def edit_caption(message_id: int, caption: str, topic_id: int = None) -> None:
 
 # ------------------- СОСТОЯНИЕ (какие дни уже опубликованы) -------------------
 
+
+def _defer_new_day_post(date_label: str) -> bool:
+    """Новый пост дня: дальше чем завтра, или завтра до часа накануне (Europe/Moscow)."""
+    try:
+        import announce_hooks as _ah
+        return bool(_ah.should_defer_new_post(date_label))
+    except Exception:
+        try:
+            days_until = (parse_match_date(date_label) - datetime.now().date()).days
+        except (ValueError, IndexError):
+            return False
+        if days_until > 1:
+            return True
+        if days_until == 1 and datetime.now().hour < PUBLISH_EVE_HOUR:
+            return True
+        return False
+
 def load_state() -> dict:
     if STATE_FILE.exists():
         return json.loads(STATE_FILE.read_text(encoding="utf-8"))
@@ -1981,17 +1998,9 @@ def process_tournament(age: str, group: str, tournament_type: str, tournament_id
             # уже прошёл (например, результат появился с опозданием). Дни,
             # что дальше чем "завтра" — пока пропускаем; бот вернётся к ним
             # на одном из следующих прогонов, когда они станут ближе.
-            try:
-                match_date = parse_match_date(date_label)
-                days_until = (match_date - datetime.now().date()).days
-            except (ValueError, IndexError):
-                days_until = 0  # если дату не удалось разобрать — не блокируем публикацию
-
-            if days_until > 1:
-                continue
-            # Пост на ЗАВТРАШНИЕ игры — только вечером накануне, после
-            # PUBLISH_EVE_HOUR (игры сегодня/прошедшие публикуются сразу).
-            if days_until == 1 and datetime.now().hour < PUBLISH_EVE_HOUR:
+            # Пост на ЗАВТРАШНИЕ игры — только вечером накануне
+            # (ANNOUNCE_PUBLISH_EVE_HOUR, Europe/Moscow). Сегодня/прошедшие — сразу.
+            if _defer_new_day_post(date_label):
                 continue
 
             print(f"\n[НОВЫЙ ПОСТ] {age} г.р. {group or ''} {tournament_type} — {date_label}")
@@ -2106,13 +2115,7 @@ def _process_junior(cfg, state, dry_run, session, official_keys, spb_details_cac
                                  spb_details_cache, domain=spb_fhr_client.KUBOK_ROSSII_DOMAIN, age=age[-2:])
         existing = state.get(state_key)
         if existing is None:
-            try:
-                days_until = (parse_match_date(date_label) - datetime.now().date()).days
-            except (ValueError, IndexError):
-                days_until = 0
-            if days_until > 1:
-                continue
-            if days_until == 1 and datetime.now().hour < PUBLISH_EVE_HOUR:
+            if _defer_new_day_post(date_label):
                 continue
             print(f"\n[НОВЫЙ ПОСТ] {age} г.р. {label} — {date_label}")
             print(caption)

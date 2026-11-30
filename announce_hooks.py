@@ -1,12 +1,12 @@
 """Точка входа анонс-аналитики для post_schedule / live_watcher.
 
-Пока нет счетов и ни один матч дня ещё не начался (Europe/Moscow) —
-рисуем баннер варианта 1 (место/игры/очки + личные встречи).
-С момента начала матча на баннере появляется плашка LIVE; как только
-существующий _results_image возвращает картинку (есть счёт), она идёт
-в эфир без изменений. Любая ошибка или лимит 10 с — (None, None):
-бот шлёт прежний баннер турнира.
-Флаг ANNOUNCE_ANALYTICS по умолчанию выключен.
+Пока матч не начался (Europe/Moscow) — в его строке вариант 1
+(место/игры/очки + личные встречи + полоса). У начавшегося матча аналитика
+снимается, в строке штатное табло со счётом. Когда начались ВСЕ игры дня —
+отдаём ровно существующий results/live-баннер. Новый пост дня D публикуется
+накануне (D-1) после ANNOUNCE_PUBLISH_EVE_HOUR (по умолчанию 22:00, Europe/Moscow);
+ключ posted_days тот же, дублей нет. Любая ошибка или лимит 10 с — (None, None):
+бот шлёт прежний баннер турнира. Флаг ANNOUNCE_ANALYTICS по умолчанию выключен.
 """
 from __future__ import annotations
 
@@ -64,6 +64,55 @@ def moscow_now():
         return dt.datetime.now()
 
 
+def publish_now():
+    """Текущие дата/время для окна публикации — всегда Europe/Moscow."""
+    return moscow_now()
+
+
+def publish_eve_hour():
+    """Час накануне, после которого публикуем пост на завтра (0..23, МСК)."""
+    try:
+        import config
+        h = getattr(config, 'ANNOUNCE_PUBLISH_EVE_HOUR', None)
+        if h is None:
+            h = 22
+        h = int(h)
+        if 0 <= h <= 23:
+            return h
+    except Exception:
+        pass
+    return 22
+
+
+def _date_only(date_label):
+    parts = (date_label or '').split()
+    date_s = parts[-1] if parts else ''
+    d, mo, y = date_s.split('.')
+    return dt.date(int(y), int(mo), int(d))
+
+
+def should_defer_new_post(date_label, now=None):
+    """True — новый пост этого дня ещё рано публиковать.
+
+    Дальше чем завтра (по дате МСК) — ждём. Завтрашние игры — только после
+    publish_eve_hour() (по умолчанию 22:00 МСК). Сегодня и прошедшие — сразу.
+    Если дату не разобрали — не блокируем (как в штатном коде).
+    """
+    now = now or publish_now()
+    if getattr(now, 'tzinfo', None) is not None:
+        now = now.replace(tzinfo=None)
+    try:
+        match_date = _date_only(date_label)
+    except (ValueError, IndexError, AttributeError):
+        return False
+    days = (match_date - now.date()).days
+    if days > 1:
+        return True
+    if days == 1 and now.hour < publish_eve_hour():
+        return True
+    return False
+
+
 def _parse_start(date_label, time_str):
     """Начало матча как naive datetime в московском времени. None, если время --:-- / пусто."""
     if not time_str or not re.match(r'^\d{1,2}:\d{2}$', str(time_str).strip()):
@@ -78,14 +127,26 @@ def _parse_start(date_label, time_str):
         return None
 
 
+def match_started(m, now=None):
+    """True, если у этой игры есть нормальное HH:MM и начало уже наступило (МСК). --:-- — нет."""
+    now = now or moscow_now()
+    start = _parse_start((m or {}).get('date') or '', (m or {}).get('time') or '')
+    return start is not None and now >= start
+
+
 def any_match_started(day_matches, now=None):
     """True, если у хотя бы одной игры с нормальным временем уже наступило начало (МСК)."""
     now = now or moscow_now()
-    for m in day_matches or []:
-        start = _parse_start(m.get('date') or '', m.get('time') or '')
-        if start is not None and now >= start:
-            return True
-    return False
+    return any(match_started(m, now) for m in (day_matches or []))
+
+
+def all_matches_started(day_matches, now=None):
+    """True, если все игры дня уже начались. Пустой список и --:-- — не начались."""
+    now = now or moscow_now()
+    ms = list(day_matches or [])
+    if not ms:
+        return False
+    return all(match_started(m, now) for m in ms)
 
 
 def _tid_from_key(state_key, day_matches):
@@ -112,24 +173,28 @@ def _day_start(day_matches):
 
 def day_image(state_key, banner_path, day_matches, spb_lookup, title, known_fp,
               results_image=None):
-    """Обёртка: сначала штатный results, иначе анонс / анонс+LIVE. Для вызова из post_schedule."""
-    if results_image is not None:
-        img, fp = results_image(state_key, banner_path, day_matches, spb_lookup, title, known_fp)
-    else:
-        img, fp = None, None
-    if img is not None or not _flag():
-        return img, fp
+    """Обёртка: штатный results, если флаг выкл или все игры дня начались;
+    иначе анонс / смешанный баннер (аналитика только у неначавшихся)."""
+    def _results():
+        if results_image is not None:
+            return results_image(state_key, banner_path, day_matches, spb_lookup, title, known_fp)
+        return None, None
+
+    if not _flag():
+        return _results()
     tid = _tid_from_key(state_key, day_matches)
     if tid is None or not _tids_allow(tid):
-        return img, fp
-    started = any_match_started(day_matches)
+        return _results()
+    # все игры дня начались — ровно существующий results/live (или прежний баннер, если счёта нет)
+    if all_matches_started(day_matches):
+        return _results()
     out = {'res': (None, None), 'err': None}
 
     def work():
         try:
             out['res'] = _announce_image(
                 state_key, banner_path, day_matches, title, known_fp,
-                live=started, tid=tid,
+                tid=tid, spb_lookup=spb_lookup,
             )
         except Exception as e:
             out['err'] = e
@@ -147,8 +212,36 @@ def day_image(state_key, banner_path, day_matches, spb_lookup, title, known_fp,
     return out['res']
 
 
-def _announce_image(state_key, banner_path, day_matches, title, known_fp, live=False, tid=None):
-    """Рисует вариант 1. Не вызывает Telegram."""
+def _score_payload(m, spb_lookup):
+    """Счёт / LIVE / авторы — теми же источниками, что _results_image. Без Telegram."""
+    score = (m or {}).get('score')
+    payload = dict(score=score, live=None, goals1=[], goals2=[])
+    try:
+        import post_schedule as ps
+        date = m.get('date') or ''
+        t1, t2 = m.get('team1') or '', m.get('team2') or ''
+        if not score and spb_lookup:
+            sm = spb_lookup.get(ps.build_match_key(ps.plain_date(date), t1, t2))
+            score = (sm or {}).get('score')
+        if not score:
+            score = ps._LIVE_SCORES.get(ps.build_match_key(ps.plain_date(date), t1, t2))
+        g1, g2 = ps._goals_for_banner(m, spb_lookup)
+        extra = ps._protocol_extras(m, spb_lookup, score)
+        p1, p2 = extra.get('goals1', []), extra.get('goals2', [])
+        if (p1 or p2) and len(p1) + len(p2) >= len(g1) + len(g2):
+            g1, g2 = p1, p2
+        extra.pop('goals1', None)
+        extra.pop('goals2', None)
+        live = bool(score) and not m.get('score') and ps.is_match_live(date, m.get('time') or '')
+        payload = dict(score=score, live=live or None, goals1=g1 or [], goals2=g2 or [], **(extra or {}))
+    except Exception:
+        payload['score'] = score
+    return payload
+
+
+def _announce_image(state_key, banner_path, day_matches, title, known_fp, live=False, tid=None,
+                    spb_lookup=None, now=None):
+    """Рисует вариант 1 и смешанный день. Не вызывает Telegram."""
     import announce_model as AM
     import announce_banner as AB
     import standings as ST
@@ -185,23 +278,35 @@ def _announce_image(state_key, banner_path, day_matches, title, known_fp, live=F
         official = None
 
     rows = []
-    now = moscow_now()
+    now = now or moscow_now()
     use_form = _form_flag()
     for m in day_matches:
         t1, t2 = m.get('team1') or '', m.get('team2') or ''
+        started = match_started(m, now)
+        if started:
+            pay = _score_payload(m, spb_lookup)
+            row = dict(
+                time=m.get('time') or None,
+                arena=m.get('arena') or '',
+                team1=t1, team2=t2,
+                started=True,
+                pred=None, note=None, s1=None, s2=None, h2h=None,
+                **pay,
+            )
+            rows.append(row)
+            continue
         c1, c2 = AM.cohort(t1, meta['by']), AM.cohort(t2, meta['by'])
         fx = dict(meta, c1=c1, c2=c2, dt=day0, start=day0.isoformat())
         p3, _pw = model.predict(fx)
         few = [c for c in (c1, c2) if n_t[c] < 3 and c not in prior_coh]
-        start = _parse_start(m.get('date') or '', m.get('time') or '')
-        is_live = bool(live and start is not None and now >= start)
         row = dict(
             time=m.get('time') or None,
             arena=m.get('arena') or '',
             team1=t1, team2=t2,
+            started=False,
             pred=None if few else AM.lr100(p3),
             note='мало данных' if few else None,
-            live=is_live,
+            live=False,
             s1=ST.standing_for(t1, c1, tid, day0, games, official),
             s2=ST.standing_for(t2, c2, tid, day0, games, official),
             h2h=ST.format_h2h(ST.h2h_by_season(c1, c2, day0, games)),
@@ -211,19 +316,22 @@ def _announce_image(state_key, banner_path, day_matches, title, known_fp, live=F
             row['form2'], row['avg2'] = ST.last5_and_avg(c2, tid, day0, games)
         rows.append(row)
 
+    mixed = any(r.get('started') for r in rows) and any(not r.get('started') for r in rows)
+    kind = 'mixed' if mixed else 'announce'
     fp_obj = dict(
-        kind='announce-live' if any(r.get('live') for r in rows) else 'announce',
-        tid=tid, date=(day_matches[0].get('date') or ''),
+        kind=kind, tid=tid, date=(day_matches[0].get('date') or ''),
         rows=[(r['time'], r['team1'], r['team2'], r.get('pred'), r.get('note'),
                ST.format_stat(r.get('s1')), ST.format_stat(r.get('s2')),
-               r.get('h2h'), bool(r.get('live'))) for r in rows],
+               r.get('h2h'), bool(r.get('live')), bool(r.get('started')),
+               r.get('score') or '', str(r.get('goals1') or ''), str(r.get('goals2') or ''))
+              for r in rows],
     )
     fp = fp_obj['kind'] + ':' + hashlib.md5(
         json.dumps(fp_obj, ensure_ascii=False, sort_keys=True).encode()
     ).hexdigest()
     ANNOUNCE_DIR.mkdir(exist_ok=True)
     safe = re.sub(r'[^0-9A-Za-z_.-]', '_', str(state_key))
-    out = ANNOUNCE_DIR / (safe + ('_live' if fp_obj['kind'] == 'announce-live' else '') + '.png')
+    out = ANNOUNCE_DIR / (safe + ('_mixed' if kind == 'mixed' else '') + '.png')
     if known_fp == fp and out.exists():
         return out, fp
     date_label = day_matches[0].get('date') or ''
@@ -342,15 +450,144 @@ def dry_run(out_path=None, live=False):
     return out_path
 
 
+
+def dry_run_mixed(out_path=None):
+    """Превью смешанного дня: первая игра LIVE со счётом, вторая — аналитика. Без Telegram."""
+    import announce_model as AM
+    import announce_banner as AB
+    import standings as ST
+
+    banner = HERE / 'banners' / '2011_groupa_champ.png'
+    if not banner.exists():
+        for c in (HERE / 'banners' / '2011_groupa_champ.png',
+                  Path('/workspace/hockeyspb-rebase/banners/2011_groupa_champ.png')):
+            if c.exists():
+                banner = c
+                break
+    if not banner.exists():
+        raise SystemExit('не найден banners/2011_groupa_champ.png')
+    games = AM.load_hist()
+    day = dt.datetime(2026, 12, 6)
+    model, scored = AM.train_until(games, day)
+    AM.set_priors_for_season(model, games, '2026/27')
+    official = None
+    try:
+        html = ST.official_html_for(6573)
+        official = ST.parse_official_html(html) if html else None
+    except Exception:
+        official = None
+
+    def analytics_row(t1, t2, c1, c2, time, arena):
+        fx = dict(season='2026/27', comp='perv', by='2011', grp='A', tid=6573, c1=c1, c2=c2, dt=day)
+        p3, _ = model.predict(fx)
+        return dict(
+            time=time, arena=arena, team1=t1, team2=t2, started=False, live=False,
+            pred=AM.lr100(p3),
+            s1=ST.standing_for(t1, c1, 6573, day, games, official),
+            s2=ST.standing_for(t2, c2, 6573, day, games, official),
+            h2h=ST.format_h2h(ST.h2h_by_season(c1, c2, day, games)),
+        )
+
+    live_row = dict(
+        time='11:00', arena='Стрельна', started=True, live=True, score='2:1',
+        team1='СКА Стрельна 11', team2='Динамо Питер 11',
+        pred=None, s1=None, s2=None, h2h=None, goals1=[], goals2=[],
+    )
+    pending = analytics_row('СКА Серебряные Львы 11', 'Армия СКА 11',
+                            'СКА Серебряные Львы|2011', 'Армия СКА|2011',
+                            'время не объявлено', 'Шуваловский лед')
+    ANNOUNCE_DIR.mkdir(exist_ok=True)
+    out_path = Path(out_path or ANNOUNCE_DIR / 'dry_run_2011A_2026-12-06_mixed.png')
+    AB.render(str(banner), [live_row, pending], 'Вс 06.12.2026',
+              'Первенство СПб 2011 г.р. · группа А', str(out_path))
+    print('dry-run mixed:', out_path,
+          'live', live_row['score'], 'pending', pending['pred'],
+          ST.format_stat(pending['s1']), 'vs', ST.format_stat(pending['s2']))
+    return out_path
+
+
+def _self_test():
+    """Локальные проверки окна публикации и смены баннера, без Telegram."""
+    from datetime import datetime
+    eve = datetime(2026, 12, 5, 21, 59, 0)
+    assert should_defer_new_post('Вс 06.12.2026', eve) is True
+    assert should_defer_new_post('Вс 06.12.2026', datetime(2026, 12, 5, 22, 0, 0)) is False
+    assert should_defer_new_post('Вс 06.12.2026', datetime(2026, 12, 6, 9, 0, 0)) is False
+    assert should_defer_new_post('Сб 05.12.2026', datetime(2026, 12, 5, 10, 0, 0)) is False
+    assert should_defer_new_post('Пн 07.12.2026', datetime(2026, 12, 5, 23, 0, 0)) is True
+    assert should_defer_new_post('плохо', datetime(2026, 12, 5, 10, 0, 0)) is False
+    rows = [
+        {'date': 'Вс 06.12.2026', 'time': '--:--'},
+        {'date': 'Вс 06.12.2026', 'time': '11:00'},
+    ]
+    assert any_match_started([rows[0]], datetime(2026, 12, 6, 12, 0, 0)) is False
+    assert any_match_started(rows, datetime(2026, 12, 6, 10, 59, 0)) is False
+    assert any_match_started(rows, datetime(2026, 12, 6, 11, 0, 0)) is True
+    assert match_started(rows[0], datetime(2026, 12, 6, 12, 0, 0)) is False
+    assert match_started(rows[1], datetime(2026, 12, 6, 11, 0, 0)) is True
+    assert all_matches_started(rows, datetime(2026, 12, 6, 11, 0, 0)) is False
+    assert all_matches_started([rows[1]], datetime(2026, 12, 6, 11, 0, 0)) is True
+    assert all_matches_started([rows[1], dict(rows[1], time='16:00')], datetime(2026, 12, 6, 11, 0, 0)) is False
+    assert all_matches_started([rows[1], dict(rows[1], time='16:00')], datetime(2026, 12, 6, 16, 0, 0)) is True
+
+    # day_image: все начались → штатный results; смешанный → не отдаём results
+    started = [dict(date='Вс 06.12.2026', time='11:00', team1='А', team2='Б', tournament_id=6573)]
+    mixed = started + [dict(date='Вс 06.12.2026', time='16:00', team1='В', team2='Г', tournament_id=6573)]
+    fake = Path('/tmp/announce_selftest_results.png')
+    fake.write_bytes(b'x')
+    g = globals()
+    orig_now = g['moscow_now']
+    orig_flag = g['_flag']
+    g['_flag'] = lambda: True
+    g['moscow_now'] = lambda: datetime(2026, 12, 6, 12, 0, 0)
+    try:
+        img, fp = day_image('6573_x', fake, started, {}, 't', None,
+                            results_image=lambda *a, **k: (fake, 'results-fp'))
+        assert fp == 'results-fp' and img == fake, (fp, img)
+        img, fp = day_image('6573_x', fake, started, {}, 't', None,
+                            results_image=lambda *a, **k: (None, None))
+        assert img is None and fp is None
+        # смешанный: results есть, но не используем его — рендер анонса (может упасть без баннера/модели)
+        # здесь только проверяем, что не возвращается results-fp
+        # (полный рендер — в --dry-run --mixed)
+        called = {'n': 0}
+
+        def _res(*a, **k):
+            called['n'] += 1
+            return fake, 'results-fp'
+        # mixed day_image will try _announce_image; without hist/banner it may return None, None
+        # that's ok as long as it's not results-fp. To avoid network/hist, short-circuit _announce_image.
+        orig_ann = g['_announce_image']
+        g['_announce_image'] = lambda *a, **k: (Path('/tmp/mixed.png'), 'mixed-fp')
+        Path('/tmp/mixed.png').write_bytes(b'y')
+        try:
+            img, fp = day_image('6573_x', fake, mixed, {}, 't', None, results_image=_res)
+            assert fp == 'mixed-fp', fp
+            assert called['n'] == 0  # results не считаем, пока не все начались
+        finally:
+            g['_announce_image'] = orig_ann
+    finally:
+        g['_flag'] = orig_flag
+        g['moscow_now'] = orig_now
+    print('self-test ok: publish window (МСК 22:00), per-match kickoff, mixed vs all-started')
+
+
+
 if __name__ == '__main__':
     import argparse
     p = argparse.ArgumentParser()
     p.add_argument('--dry-run', action='store_true')
-    p.add_argument('--live', action='store_true', help='превью со знаком LIVE')
+    p.add_argument('--live', action='store_true', help='устарело: плашка LIVE на всём анонсе больше не используется')
+    p.add_argument('--mixed', action='store_true', help='превью смешанного дня: один LIVE со счётом, один с аналитикой')
+    p.add_argument('--self-test', action='store_true')
     p.add_argument('--out', default=None)
     args = p.parse_args()
-    if args.dry_run:
+    if args.self_test:
+        _self_test()
+    if args.mixed:
+        dry_run_mixed(args.out)
+    elif args.dry_run:
         dry_run(args.out, live=args.live)
-    else:
-        print('Укажите --dry-run (локальный рендер, без Telegram)')
+    if not args.self_test and not args.dry_run and not args.mixed:
+        print('Укажите --dry-run, --mixed и/или --self-test (без Telegram)')
         sys.exit(1)
