@@ -43,6 +43,12 @@ for f in announce_model.py announce_banner.py standings.py announce_hooks.py ann
   fi
 done
 
+if [[ -d "$SRC/logos" ]]; then
+  mkdir -p logos
+  cp -p -R "$SRC/logos/." logos/
+  echo "copied logos/"
+fi
+
 python3 patch_bot.py
 
 echo "Проверка синтаксиса..."

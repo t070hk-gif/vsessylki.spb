@@ -1,6 +1,6 @@
 """Вариант анонс-баннера дня: шапка турнира + пары дня с полосой оценки модели.
 Стиль и размеры как results_banner.py (W=1280, S=2, PT Sans, цвета «табло»)."""
-import sys, types
+import re, sys, types
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
 _HERE = Path(__file__).resolve().parent
@@ -68,12 +68,89 @@ def _live_pill(d, x, y, anchor='lm'):
     d.text((x0 + bw / 2, y0 + ph / 2), lab, font=f, fill=LIVE_FG, anchor='mm')
     return bw
 
+def _live_pill_size(d):
+    lab = 'LIVE'
+    f = _font(True, 16)
+    tw = d.textlength(lab, font=f)
+    pad_x, ph = 9 * S, 22 * S
+    return tw + 2 * pad_x, ph
+
+
+def _ellipsis(d, text, size, max_w, bold=False):
+    """Шрифт + текст не шире max_w; при необходимости обрезает с «…»."""
+    text = text or ''
+    if max_w <= 0:
+        return _font(bold, max(11, size)), ''
+    f = _fit_font(d, text, size, max_w, bold)
+    if d.textlength(text, font=f) <= max_w:
+        return f, text
+    ell = '…'
+    if d.textlength(ell, font=f) > max_w:
+        return f, ''
+    t = text
+    while t and d.textlength(t + ell, font=f) > max_w:
+        t = t[:-1]
+    return f, (t + ell if t else ell)
+
+
+_LOGO_STEMS = {
+    'СКА Серебряные Львы': ['ska_lvy_11', 'ska_lvy'],
+    'СКА Петергоф': ['ska_petergof_14', 'ska_petergof'],
+    'Динамо Питер': ['dinamo_piter_11', 'dinamo_piter'],
+    'Невский': ['nevsky_11', 'nevsky'],
+}
+
+
+def _logo_dirs():
+    dirs = [
+        _HERE / 'logos',
+        _HERE / 'logos_local',
+        Path('/workspace/hockeyspb-preview/analytics-banners/logos'),
+        Path('/workspace/hockeyspb-rebase/logos_local'),
+    ]
+    seen, out = set(), []
+    for d in dirs:
+        try:
+            r = d.resolve()
+        except Exception:
+            continue
+        if r in seen or not d.is_dir():
+            continue
+        seen.add(r)
+        out.append(d)
+    return out
+
+
+def _default_logo(name, size):
+    """Сначала карта бота, затем локальные файлы (Львы и др. без URL в карте)."""
+    im = rb._logo(name, size)
+    if im is not None:
+        return im
+    base = re.sub(r'\s*\d{2}(\s*-?\s*\d)?$', '', name or '').strip()
+    stems = list(_LOGO_STEMS.get(base, []))
+    slug = re.sub(r'[^0-9A-Za-zА-Яа-яЁё]+', '_', base).strip('_').lower()
+    if slug:
+        stems.append(slug)
+    for d in _logo_dirs():
+        for stem in stems:
+            for ext in ('.png', '.webp', '.jpeg', '.jpg'):
+                fp = d / (stem + ext)
+                if not fp.is_file():
+                    continue
+                try:
+                    im = Image.open(fp).convert('RGBA')
+                    im.thumbnail((size, size), Image.LANCZOS)
+                    return im
+                except Exception:
+                    continue
+    return None
+
 
 def render(banner_path, rows, date_label, title, out_path, logo_fn=None):
     """rows: [{time, arena, team1, team2, pred: (H,D,A) в процентах или None, note,
                s1/s2: {place,gp,pts} или None, h2h: str или None,
                form1/form2: [коды] или None, avg1/avg2: (gf,ga) или None}]"""
-    logo_fn = logo_fn or (lambda name, size: rb._logo(name, size))
+    logo_fn = logo_fn or _default_logo
     width = W * S
     b = Image.open(banner_path).convert('RGB')
     header = b.resize((width, int(b.height * width / b.width)), Image.LANCZOS)
@@ -112,21 +189,33 @@ def render(banner_path, rows, date_label, title, out_path, logo_fn=None):
     cx = width // 2; plate_w, plate_h = 300 * S, 92 * S
     for m in rows:
         d.rounded_rectangle([20 * S, y, width - 20 * S, y + rh], radius=16 * S, fill=PANEL, outline=EDGE, width=2 * S)
-        time_lab = m.get('time') or 'время не объявлено'
-        d.text((44 * S, y + 18 * S), time_lab, font=_font(True, 22), fill=AMBER)
-        tx = 44 * S + d.textlength(time_lab, font=_font(True, 22)) + 14 * S
-        if m.get('live'):
-            tx += _live_pill(d, tx, y + 22 * S, 'lm') + 14 * S
-        if m.get('arena'):
-            d.text((tx, y + 21 * S), m['arena'], font=_font(False, 18), fill=MUTED)
         mid = y + (66 if not rich else 62) * S
         px0, py0 = cx - plate_w // 2, mid - plate_h // 2
+        lg = 52 * S
+        lxx = px0 - 22 * S - lg
+        rx = px0 + plate_w + 22 * S
+        # время / LIVE / арена — строго левее колонки левого логотипа
+        left0 = 44 * S
+        meta_limit = lxx - 16 * S
+        live = bool(m.get('live'))
+        pw, _ = _live_pill_size(d) if live else (0, 0)
+        reserve = (pw + 12 * S) if live else 0
+        time_lab = m.get('time') or 'время не объявлено'
+        tf, time_lab = _ellipsis(d, time_lab, 22, max(meta_limit - left0 - reserve - 8 * S, 40 * S), bold=True)
+        d.text((left0, y + 18 * S), time_lab, font=tf, fill=AMBER)
+        tx = left0 + d.textlength(time_lab, font=tf) + 12 * S
+        if live and tx + pw <= meta_limit:
+            _live_pill(d, tx, y + 22 * S, 'lm')
+            tx += pw + 12 * S
+        if m.get('arena') and meta_limit - tx > 20 * S:
+            af, atxt = _ellipsis(d, m['arena'], 18, meta_limit - tx, bold=False)
+            if atxt:
+                d.text((tx, y + 21 * S), atxt, font=af, fill=MUTED)
         d.rounded_rectangle([px0, py0, px0 + plate_w, py0 + plate_h], radius=10 * S, fill=SCREEN, outline=EDGE, width=2 * S)
         cell = 9 * S; text = '-:-'
         _led(d, text, cx - _led_width(text, cell) / 2, mid - 3.5 * cell, cell, AMBER_DIM)
         t1, t2 = rb._display(m['team1']).upper(), rb._display(m['team2']).upper()
-        lg = 52 * S; name_max = px0 - 22 * S - lg - 18 * S - 44 * S
-        lxx = px0 - 22 * S - lg; rx = px0 + plate_w + 22 * S
+        name_max = px0 - 22 * S - lg - 18 * S - 44 * S
         for lo, xx in ((logo_fn(m['team1'], lg), lxx), (logo_fn(m['team2'], lg), rx)):
             if lo:
                 lo = lo.copy(); lo.thumbnail((lg, lg), Image.LANCZOS)
