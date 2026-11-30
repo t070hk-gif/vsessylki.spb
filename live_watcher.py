@@ -138,7 +138,8 @@ def run_once(dry_run: bool) -> None:
         # live-счёт теперь на баннере: перерисовываем картинку, если счёт/голы изменились
         img, img_fp = None, existing.get("image_fp")
         if existing.get("banner") and Path(existing["banner"]).exists():
-            img, img_fp = sched._results_image(state_key, Path(existing["banner"]), day_matches, spb_lookup,
+            _img_fn = getattr(sched, "_day_image", sched._results_image)
+            img, img_fp = _img_fn(state_key, Path(existing["banner"]), day_matches, spb_lookup,
                                                existing.get("title", ""), existing.get("image_fp"))
         image_changed = img is not None and img_fp != existing.get("image_fp")
         if existing.get("caption") == caption and not image_changed:

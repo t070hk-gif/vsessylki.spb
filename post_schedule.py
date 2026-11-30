@@ -1617,6 +1617,17 @@ def _results_image(state_key, banner_path, day_matches, spb_lookup, title, known
         return None, known_fp
 
 
+
+def _day_image(state_key, banner_path, day_matches, spb_lookup, title, known_fp):
+    """Анонс-аналитика до начала матча; при ошибке — штатный results."""
+    try:
+        import announce_hooks as _ah
+        return _ah.day_image(state_key, banner_path, day_matches, spb_lookup, title, known_fp,
+                             results_image=_results_image)
+    except Exception as _e:
+        print(f"[WARN] анонс-аналитика недоступна ({_e}) — прежний баннер")
+        return _results_image(state_key, banner_path, day_matches, spb_lookup, title, known_fp)
+
 def _group_of(state_key):
     tid = state_key.split("_", 1)[0]
     for _age, group, t in CHAMPIONSHIP_CONFIG:
@@ -1709,7 +1720,7 @@ def _update_day_post(existing, state, state_key, topic_id, banner_path, caption,
                      day_matches, spb_lookup, title, label, dry_run):
     global _results_edits_done
     existing["banner"], existing["title"] = str(banner_path), title   # для live_watcher.py
-    img, img_fp = _results_image(state_key, banner_path, day_matches, spb_lookup, title,
+    img, img_fp = _day_image(state_key, banner_path, day_matches, spb_lookup, title,
                                  existing.get("image_fp"))
     image_changed = img_fp != existing.get("image_fp") or existing.get("style") != BANNER_STYLE
     caption_changed = existing.get("caption") != caption
@@ -1986,7 +1997,7 @@ def process_tournament(age: str, group: str, tournament_type: str, tournament_id
             print(f"\n[НОВЫЙ ПОСТ] {age} г.р. {group or ''} {tournament_type} — {date_label}")
             print(caption)
             if not dry_run:
-                img, img_fp = _results_image(state_key, banner_path, day_matches, spb_lookup,
+                img, img_fp = _day_image(state_key, banner_path, day_matches, spb_lookup,
                                              _results_title(age, group, tournament_type), None)
                 message_id = send_photo(topic_id, img or banner_path, caption)
                 state[state_key] = {
@@ -2106,7 +2117,7 @@ def _process_junior(cfg, state, dry_run, session, official_keys, spb_details_cac
             print(f"\n[НОВЫЙ ПОСТ] {age} г.р. {label} — {date_label}")
             print(caption)
             if not dry_run:
-                img, img_fp = _results_image(state_key, banner, day_matches, spb_lookup, f"{name} {age} г.р.", None)
+                img, img_fp = _day_image(state_key, banner, day_matches, spb_lookup, f"{name} {age} г.р.", None)
                 message_id = send_photo(topic_id, img or banner, caption)
                 state[state_key] = {"message_id": message_id, "caption": caption, "image_fp": img_fp,
                                     "style": globals().get("BANNER_STYLE", "")}

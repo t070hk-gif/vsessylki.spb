@@ -55,3 +55,8 @@ class _RedactStream:
     def __getattr__(self, name): return getattr(self._s, name)
 if not isinstance(_sys.stdout, _RedactStream):
     _sys.stdout, _sys.stderr = _RedactStream(_sys.stdout), _RedactStream(_sys.stderr)
+
+# --- анонс-аналитика пар (по умолчанию выключено; публикация ссылок не меняется) ---
+ANNOUNCE_ANALYTICS = False
+ANNOUNCE_ANALYTICS_TIDS = None  # None = все турниры fhspb; или {6573, ...}
+ANNOUNCE_ANALYTICS_FORM = False  # точки формы; выкл. = вариант 1 (место/игры + личные встречи)
