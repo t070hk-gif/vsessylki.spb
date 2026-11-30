@@ -38337,3 +38337,7 @@
 30.11 11:58:00 запуск post_schedule.py
 30.11 11:58:00 запуск live_watcher.py
 30.11 11:59:01 запуск live_watcher.py
+30.11 12:00:00 запуск post_schedule.py
+30.11 12:00:00 запуск health_check.py
+30.11 12:00:00 запуск live_watcher.py
+30.11 12:00:00 запуск post_standings.py
