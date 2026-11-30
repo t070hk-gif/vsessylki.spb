@@ -38545,3 +38545,4 @@
 30.11 14:00:00 запуск post_schedule.py
 30.11 14:00:00 запуск post_standings.py
 30.11 14:00:00 запуск live_watcher.py
+30.11 14:01:00 запуск live_watcher.py
