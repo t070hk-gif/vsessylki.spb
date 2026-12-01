@@ -39612,3 +39612,5 @@
 01.12 11:10:00 запуск post_standings.py
 01.12 11:10:00 запуск post_schedule.py
 01.12 11:11:00 запуск live_watcher.py
+01.12 11:12:01 запуск live_watcher.py
+01.12 11:12:01 запуск post_schedule.py
