@@ -40080,3 +40080,5 @@
 01.12 20:44:00 запуск post_schedule.py
 01.12 20:44:00 запуск live_watcher.py
 01.12 20:45:01 запуск live_watcher.py
+01.12 20:46:00 запуск post_schedule.py
+01.12 20:46:00 запуск live_watcher.py
