@@ -40188,3 +40188,7 @@
 01.12 21:48:00 запуск live_watcher.py
 01.12 21:48:00 запуск post_schedule.py
 01.12 21:49:00 запуск live_watcher.py
+01.12 21:50:00 запуск health_check.py
+01.12 21:50:00 запуск live_watcher.py
+01.12 21:50:00 запуск post_standings.py
+01.12 21:50:00 запуск post_schedule.py
