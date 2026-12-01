@@ -40210,3 +40210,5 @@
 01.12 22:00:00 запуск live_watcher.py
 01.12 22:00:00 запуск post_schedule.py
 01.12 22:01:00 запуск live_watcher.py
+01.12 22:02:00 запуск post_schedule.py
+01.12 22:02:00 запуск live_watcher.py
