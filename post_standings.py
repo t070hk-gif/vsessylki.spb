@@ -364,6 +364,49 @@ def _festive_now():
         return False
 
 
+# FESTIVE_TABLE_ANIM — в сезон таблица уходит роликом, как баннеры расписания.
+def _festive_anim_on():
+    """Сезон идёт и можно собирать ролики (imageio, imageio-ffmpeg, numpy)."""
+    try:
+        import festive
+        return bool(festive.in_season() and festive.can_animate())
+    except Exception:
+        return False
+
+
+def _table_mp4_path(image_path):
+    p = Path(str(image_path))
+    return p.with_name(p.stem + "_ny.mp4")
+
+
+def _table_raw_path(image_path):
+    p = Path(str(image_path))
+    return p.with_name(p.stem + "_raw.png")
+
+
+def _build_table_mp4(raw_png, out_mp4, header_h):
+    """Ролик из таблицы с «голой» шапкой: гирлянду и снег рисует festive.animate,
+    только в полосе шапки (snow_h = низ шапки) — строки и текст не трогаются.
+    Любая ошибка — None, остаётся обычная картинка."""
+    try:
+        import festive
+        from datetime import datetime as _dt
+        tmp = Path(str(out_mp4)[:-4] + ".tmp.mp4")
+        with Image.open(raw_png) as im:
+            festive.animate(im.convert("RGB"), str(tmp), snow_h=int(header_h),
+                            date_label=f"{_dt.now():%d.%m.%Y}")
+        import os
+        os.replace(tmp, out_mp4)
+        return out_mp4
+    except Exception as e:
+        print(f"[WARN] Ролик таблицы не собрался ({e}) — будет картинка")
+        try:
+            Path(str(out_mp4)).unlink()
+        except OSError:
+            pass
+        return None
+
+
 def draw_standings_image(title, by_group, out_path):
     """Турнирная таблица в стиле «Табло». Размер всегда 1280×1440."""
     import os
@@ -399,11 +442,17 @@ def draw_standings_image(title, by_group, out_path):
     candidates = ([f"{year}_cup.png"] if ("ФЕДЕРАЦ" in title.upper() or year in ("2016", "2017", "2018")) else
                   [f"{year}_group{letter}_champ.png", f"{year}_champ.png", f"{year}_groupa_champ.png"])
     banner = next((banners / n for n in candidates if (banners / n).exists() and n), None)
+    fest_banner = banner
     try:
         import festive
-        banner = festive.season_banner(banner)            # в праздники — с гирляндой
+        fest_banner = festive.season_banner(banner)       # в праздники — с гирляндой
     except Exception:
         pass
+    # В сезон с роликом шапку рисуем «голой» (иначе двойная гирлянда): гирлянду даёт
+    # festive.animate; в PNG-статике (запасной вариант) шапка с гирляндой подставляется в конце.
+    anim = bool(banner) and fest_banner != banner and _festive_anim_on()
+    if not anim:
+        banner = fest_banner
 
     img = Image.new("RGBA", (W * S, H * S), BG + (255,))
     if banner:
@@ -411,8 +460,10 @@ def draw_standings_image(title, by_group, out_path):
         hdr = b.resize((W * S, int(b.height * W * S / b.width)), Image.LANCZOS)
         img.paste(hdr, (0, 0))
         y = hdr.height
+        header_h = hdr.height // S
     else:
         y = 40 * S
+        header_h = 40
     d = ImageDraw.Draw(img)
     group_label = ""
     if first_group and len(groups) == 1:
@@ -485,11 +536,28 @@ def draw_standings_image(title, by_group, out_path):
     d = ImageDraw.Draw(img)
     for ps, px, py, pc in lit:          # очки поверх свечения — чёткие
         led(d, ps, px, py, pc, AMBER)
-    img = img.convert("RGB").resize((W, H), Image.LANCZOS)
     IMAGES_DIR.mkdir(exist_ok=True)
+    raw_path, mp4_path = _table_raw_path(out_path), _table_mp4_path(out_path)
+    if anim:
+        # таблица с «голой» шапкой — исходник ролика; в основной PNG кладём шапку с гирляндой
+        img.convert("RGB").resize((W, H), Image.LANCZOS).save(raw_path, format="PNG")
+        try:
+            fh = Image.open(fest_banner).convert("RGB")
+            img.paste(fh.resize(hdr.size, Image.LANCZOS), (0, 0))
+        except Exception:
+            pass
+    else:
+        for stale in (raw_path, mp4_path):               # не сезон — старый ролик не нужен
+            try:
+                stale.unlink()
+            except OSError:
+                pass
+    img = img.convert("RGB").resize((W, H), Image.LANCZOS)
     tmp_path = f"{out_path}.tmp"
     img.save(tmp_path, format="PNG")
     os.replace(tmp_path, out_path)
+    if anim:
+        _build_table_mp4(raw_path, mp4_path, header_h)
     return out_path
 
 
@@ -733,6 +801,89 @@ def send_album(topic_id, image_paths, caption=""):
     return [m["message_id"] for m in result["result"]]
 
 
+# ----- Праздничные таблицы: ролик вместо картинки (FESTIVE_TABLE_ANIM) -----
+def _table_mp4(image_path):
+    """Свежий ролик таблицы (собирается вместе с PNG) — только пока идёт сезон."""
+    mp4 = _table_mp4_path(image_path)
+    try:
+        if _festive_anim_on() and mp4.exists() and mp4.stat().st_mtime >= Path(str(image_path)).stat().st_mtime:
+            return mp4
+    except OSError:
+        pass
+    return None
+
+
+def _send_animation(topic_id, mp4, caption=""):
+    with open(mp4, "rb") as fh:
+        resp = _tg_post(
+            f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendAnimation",
+            data={"chat_id": TG_CHAT_ID, "message_thread_id": topic_id, "caption": caption,
+                  "parse_mode": "HTML", "disable_notification": True},
+            files={"animation": fh},
+            timeout=90,
+        )
+    result = resp.json()
+    if not result.get("ok"):
+        raise RuntimeError(f"Telegram sendAnimation error: {result}")
+    return result["result"]["message_id"]
+
+
+_send_photo_still = send_photo
+_edit_photo_still = edit_photo
+_send_album_still = send_album
+
+
+def send_photo(topic_id, image_path, caption=""):
+    mp4 = _table_mp4(image_path)
+    if mp4:
+        try:
+            return _send_animation(topic_id, mp4, caption)
+        except RuntimeError as e:
+            print(f"[WARN] Таблица-ролик не отправилась ({e}) — отправляю картинку")
+    return _send_photo_still(topic_id, image_path, caption)
+
+
+def edit_photo(message_id, image_path, caption=""):
+    """Тот же пост: фото -> ролик (editMessageMedia type=animation). Если Telegram
+    не принял — обновляем картинкой; удалённое сообщение — ошибка наверх, как раньше."""
+    mp4 = _table_mp4(image_path)
+    if mp4:
+        media = {"type": "animation", "media": "attach://anim", "caption": caption, "parse_mode": "HTML"}
+        with open(mp4, "rb") as fh:
+            resp = _tg_post(
+                f"https://api.telegram.org/bot{TG_BOT_TOKEN}/editMessageMedia",
+                data={"chat_id": TG_CHAT_ID, "message_id": message_id, "media": json.dumps(media)},
+                files={"anim": fh},
+                timeout=90,
+            )
+        result = resp.json()
+        desc = str(result.get("description", ""))
+        if result.get("ok") or "message is not modified" in desc:
+            return
+        if "message to edit not found" in desc:
+            raise RuntimeError(f"Telegram editMessageMedia error: {result}")
+        print(f"[WARN] Таблица-ролик не обновилась ({desc}) — обновляю картинкой")
+    return _edit_photo_still(message_id, image_path, caption)
+
+
+def send_album(topic_id, image_paths, caption=""):
+    """Несколько групп. В альбом (sendMediaGroup) ролики не кладутся — в сезон каждая
+    группа уходит отдельным роликом подряд (подпись у первой); без роликов — альбом."""
+    mp4s = [_table_mp4(p) for p in image_paths]
+    if not all(mp4s):
+        return _send_album_still(topic_id, image_paths, caption)
+    ids = []
+    for i, (p, mp4) in enumerate(zip(image_paths, mp4s)):
+        cap = caption if i == 0 else ""
+        try:
+            ids.append(_send_animation(topic_id, mp4, cap))
+        except RuntimeError as e:
+            print(f"[WARN] Таблица-ролик не отправилась ({e}) — отправляю картинку")
+            ids.append(_send_photo_still(topic_id, p, cap))
+        time.sleep(0.5)
+    return ids
+
+
 def _table_images(entry, state_key):
     """Картинки уже нарисованной таблицы (одна или по группам) — или []."""
     ids = entry.get("message_ids") or [entry["message_id"]]
@@ -787,7 +938,8 @@ def _update_table(age, tournament_type, tournament_slug, year_id, state, dry_run
     title = format_standings_title(age, tournament_type)
     state_key = f"{tournament_slug}_{year_id}"
     fingerprint = json.dumps({"visible": _visible_standings(by_group), "overrides": NAME_DISPLAY_OVERRIDES,
-                              "local_logos": LOCAL_LOGO_OVERRIDES, "festive": _festive_now()},
+                              "local_logos": LOCAL_LOGO_OVERRIDES, "festive": _festive_now(),
+                              **({"festive_anim": 1} if _festive_anim_on() else {})},
                              ensure_ascii=False, sort_keys=True)
 
     groups = list(by_group)

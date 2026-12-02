@@ -232,12 +232,19 @@ def send_album(topic_id, image_paths, caption=""):
 
 def _table_images(entry, state_key):''')
 
-# 4) отпечаток: только в сезон с роликом (вне сезона не меняется)
-sub('''    if tournament_slug == KUBOK_FEDERATION_SLUG:
-        fp_obj["layout"] = "и-в-н-п-о"''', '''    if _festive_anim_on():
+# 4) отпечаток: только в сезон с роликом (вне сезона не меняется).
+#    Две версии post_standings.py: с fp_obj (колонка «Н» у Кубка Федерации) и без неё.
+_FP_A = '''    if tournament_slug == KUBOK_FEDERATION_SLUG:
+        fp_obj["layout"] = "и-в-н-п-о"'''
+_FP_B = '''"local_logos": LOCAL_LOGO_OVERRIDES, "festive": _festive_now()},'''
+if src.count(_FP_A) == 1:
+    sub(_FP_A, '''    if _festive_anim_on():
         fp_obj["festive_anim"] = 1            # сезон + ролик: один раз обновит посты на месте
     if tournament_slug == KUBOK_FEDERATION_SLUG:
         fp_obj["layout"] = "и-в-н-п-о"''')
+else:
+    sub(_FP_B, '''"local_logos": LOCAL_LOGO_OVERRIDES, "festive": _festive_now(),
+                              **({"festive_anim": 1} if _festive_anim_on() else {})},''')
 
 TARGET.write_text(src, encoding="utf-8")
 print("патч применён:", TARGET)
