@@ -984,19 +984,57 @@ def get_banner_path(age: str, group: str, tournament_type: str) -> Path:
 # ------------------- TELEGRAM -------------------
 
 def _build_share_buttons(topic_id: int, message_id: int) -> str:
-    """Две inline-кнопки под постом: подписка на канал и "поделиться" с
-    прямой ссылкой именно на ЭТОТ пост. Прямая ссылка на сообщение
-    продолжает открываться для просмотра даже при запрете пересылки в
-    самой группе — запрет касается именно кнопки "Переслать" внутри
-    Telegram, а не перехода по ссылке."""
-    post_link = f"https://t.me/{TG_CHANNEL_USERNAME}/{topic_id}/{message_id}"
-    share_link = f"https://t.me/share/url?url={post_link}"
-    return json.dumps({
-        "inline_keyboard": [[
-            {"text": "Подписаться", "url": f"https://t.me/{TG_CHANNEL_USERNAME}"},
-            {"text": "Поделиться", "url": share_link},
-        ]]
-    })
+    """Кнопка «Поделиться» — ссылка на этот пост (t.me/vsesylki_spb/<id>).
+    message_id известен только после отправки. topic_id в ссылке не нужен
+    (канал, не форум). «Подписаться» — флаг SHOW_SUBSCRIBE_BUTTON.
+    """
+    # === share_link v1 ===
+    try:
+        import share_inline as _si
+        sid = None
+        try:
+            sid = _si.sid_for(TG_CHAT_ID, message_id, topic_id)
+        except Exception:
+            sid = None
+        return json.dumps(_si.channel_post_markup(message_id, sid=sid), ensure_ascii=False)
+    except Exception as e:
+        try:
+            from urllib.parse import quote
+            post_link = f"https://t.me/{TG_CHANNEL_USERNAME}/{int(message_id)}"
+            share_link = f"https://t.me/share/url?url={quote(post_link, safe='')}"
+            row = [{"text": "Поделиться", "url": share_link}]
+            return json.dumps({"inline_keyboard": [row]}, ensure_ascii=False)
+        except Exception as e2:
+            print(f"[WARN] share: не собрал кнопки ({e}; {e2})")
+            return json.dumps({"inline_keyboard": []}, ensure_ascii=False)
+    # === /share_link v1 ===
+
+def _set_share_markup(message_id, topic_id):
+    """Кнопки после отправки. Ошибка логируется и не ломает публикацию."""
+    # === share_link v1 ===
+    try:
+        resp = requests.post(
+            f"https://api.telegram.org/bot{TG_BOT_TOKEN}/editMessageReplyMarkup",
+            data={
+                "chat_id": TG_CHAT_ID,
+                "message_id": message_id,
+                "reply_markup": _build_share_buttons(topic_id, message_id),
+            },
+            timeout=30,
+        )
+        data = {}
+        try:
+            data = resp.json()
+        except Exception:
+            data = {}
+        if not data.get("ok"):
+            desc = (data.get("description") if data else (getattr(resp, "text", "") or ""))[:200]
+            print(f"[WARN] editMessageReplyMarkup не применился к посту {message_id}: {desc}")
+    except Exception as e:
+        print(f"[WARN] Не удалось добавить кнопки под постом {message_id}: {e}")
+    # === /share_link v1 ===
+
+
 
 
 def send_photo(topic_id: int, banner_path: Path, caption: str) -> int:
@@ -1020,18 +1058,7 @@ def send_photo(topic_id: int, banner_path: Path, caption: str) -> int:
 
     # Кнопки добавляем ОТДЕЛЬНЫМ вызовом — ссылка "Поделиться" требует
     # message_id, а его мы узнаём только ПОСЛЕ отправки самого поста.
-    try:
-        requests.post(
-            f"https://api.telegram.org/bot{TG_BOT_TOKEN}/editMessageReplyMarkup",
-            data={
-                "chat_id": TG_CHAT_ID,
-                "message_id": message_id,
-                "reply_markup": _build_share_buttons(topic_id, message_id),
-            },
-            timeout=30,
-        )
-    except Exception as e:
-        print(f"[WARN] Не удалось добавить кнопки под постом {message_id}: {e}")
+    _set_share_markup(message_id, topic_id)
 
     return message_id
 
@@ -1691,12 +1718,7 @@ def _send_animation(topic_id, mp4, caption):
     if not data.get("ok"):
         raise RuntimeError(f"Telegram sendAnimation error: {data}")
     message_id = data["result"]["message_id"]
-    try:
-        requests.post(f"https://api.telegram.org/bot{TG_BOT_TOKEN}/editMessageReplyMarkup",
-                      data={"chat_id": TG_CHAT_ID, "message_id": message_id,
-                            "reply_markup": _build_share_buttons(topic_id, message_id)}, timeout=30)
-    except Exception:
-        pass
+    _set_share_markup(message_id, topic_id)
     return message_id
 
 
@@ -2285,13 +2307,17 @@ _build_share_buttons_link = _build_share_buttons
 
 
 def _build_share_buttons(topic_id, message_id):
+    # === share_link v1 ===
+    # post_link — сразу кнопка-ссылка на пост; inline — прежний switch_inline_query,
+    # но только если Inline Mode включён. Обработчик inline не удаляем.
     try:
-        if _share_inline.inline_enabled(TG_BOT_TOKEN):
+        if _share_inline.share_mode() == "inline" and _share_inline.inline_enabled(TG_BOT_TOKEN):
             sid = _share_inline.sid_for(TG_CHAT_ID, message_id, topic_id)
-            return json.dumps(_share_inline.post_markup(sid), ensure_ascii=False)
+            return json.dumps(_share_inline.post_markup(sid, message_id=message_id), ensure_ascii=False)
     except Exception as e:
         print(f"[WARN] share: оставляю кнопку-ссылку ({_share_inline._safe(e, TG_BOT_TOKEN)})")
     return _build_share_buttons_link(topic_id, message_id)
+    # === /share_link v1 ===
 # === /share_inline v1 ===
 
 

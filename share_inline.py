@@ -173,11 +173,98 @@ def lookup(sid: str) -> dict | None:
 
 # ------------------------- кнопки -------------------------
 
-def post_markup(sid: str) -> dict:
-    return {"inline_keyboard": [[
-        {"text": "Подписаться", "url": SUBSCRIBE_URL},
-        {"text": "Поделиться", "switch_inline_query": QUERY_PREFIX + sid},
-    ]]}
+# === share_link v1 ===
+# SHARE_MODE: "post_link" (по умолчанию) — кнопка «Поделиться» даёт ссылку
+# на сам пост: https://t.me/share/url?url=<urlencoded t.me/vsesylki_spb/<id>>.
+# "inline" — прежний switch_inline_query (баннер через inline-режим бота).
+# SHOW_SUBSCRIBE_BUTTON: false по умолчанию (кнопка «Подписаться» скрыта).
+# SHARE_TEXT: необязательная подпись к шарингу (&text=).
+# Задаются в config.json (share_mode, show_subscribe_button, share_text)
+# или переменными окружения SHARE_MODE, SHOW_SUBSCRIBE_BUTTON, SHARE_TEXT.
+# Обработчик inline-запросов не удаляется — старые кнопки продолжат работать.
+
+
+def _as_bool(v, default=False):
+    if v is None or v == "":
+        return default
+    if isinstance(v, bool):
+        return v
+    return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _read_share_flags():
+    env_mode = os.environ.get("SHARE_MODE")
+    env_sub = os.environ.get("SHOW_SUBSCRIBE_BUTTON")
+    env_text = os.environ.get("SHARE_TEXT")
+    cfg = {}
+    try:
+        raw = json.loads((BASE / "config.json").read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            cfg = raw
+    except Exception:
+        cfg = {}
+    mode = env_mode if env_mode not in (None, "") else cfg.get("share_mode", cfg.get("SHARE_MODE", "post_link"))
+    mode = str(mode or "post_link").strip().lower()
+    if mode not in ("post_link", "inline"):
+        mode = "post_link"
+    if env_sub not in (None, ""):
+        show_sub = _as_bool(env_sub, False)
+    else:
+        show_sub = _as_bool(cfg.get("show_subscribe_button", cfg.get("SHOW_SUBSCRIBE_BUTTON")), False)
+    if env_text is not None:
+        text = env_text
+    else:
+        text = cfg.get("share_text", cfg.get("SHARE_TEXT", "")) or ""
+    return mode, show_sub, str(text)
+
+
+def share_mode():
+    return _read_share_flags()[0]
+
+
+def show_subscribe_button():
+    return _read_share_flags()[1]
+
+
+def share_text():
+    return _read_share_flags()[2]
+
+
+def post_share_url(message_id) -> str:
+    """https://t.me/share/url?url=<urlencoded https://t.me/vsesylki_spb/<id>>"""
+    from urllib.parse import quote
+    post = f"https://t.me/{CHANNEL_USERNAME}/{int(message_id)}"
+    url = f"https://t.me/share/url?url={quote(post, safe='')}"
+    text = share_text().strip()
+    if text:
+        url += f"&text={quote(text, safe='')}"
+    return url
+
+
+def channel_post_markup(message_id, sid=None) -> dict:
+    """Клавиатура под постом канала с учётом SHARE_MODE / SHOW_SUBSCRIBE_BUTTON."""
+    row = []
+    if show_subscribe_button():
+        row.append({"text": "Подписаться", "url": SUBSCRIBE_URL})
+    mode = share_mode()
+    if mode == "inline" and sid:
+        row.append({"text": "Поделиться", "switch_inline_query": QUERY_PREFIX + sid})
+    else:
+        row.append({"text": "Поделиться", "url": post_share_url(message_id)})
+    return {"inline_keyboard": [row]}
+
+
+def post_markup(sid: str, message_id=None) -> dict:
+    post = lookup(sid) or {}
+    mid = message_id if message_id is not None else post.get("message_id")
+    if mid is not None:
+        return channel_post_markup(mid, sid=sid)
+    row = []
+    if show_subscribe_button():
+        row.append({"text": "Подписаться", "url": SUBSCRIBE_URL})
+    row.append({"text": "Поделиться", "switch_inline_query": QUERY_PREFIX + sid})
+    return {"inline_keyboard": [row]}
+# === /share_link v1 ===
 
 
 _INLINE_CACHE = {"t": 0.0, "v": False}
