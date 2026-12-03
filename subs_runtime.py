@@ -32,6 +32,92 @@ def mode() -> str:
     return _STATE["mode"] or "undecided"
 
 
+SHARE_POLL_THREAD = "tg-updates"   # имя потока в share_inline.ensure_poller
+
+
+def _is_conflict(err) -> bool:
+    s = str(err or "").lower()
+    return "409" in s or "conflict" in s or "terminated by other getupdates" in s
+
+
+def _log_poll_error(err, token="", fails=1):
+    """Один раз явно пишем про второго потребителя (409 Conflict)."""
+    if _is_conflict(err) and not _STATE.get("conflict_logged"):
+        _STATE["conflict_logged"] = True
+        core.log("getUpdates: 409 Conflict — второй потребитель getUpdates")
+        return
+    if fails in (1, 10) or fails % 100 == 0:
+        core.log(f"getUpdates: {core.safe_err(err, token)}")
+
+
+def _ensure_poller_noop(token, offset, should_run=None) -> bool:
+    """заглушка вместо share_inline.ensure_poller, пока подписки владеют getUpdates."""
+    return False
+
+
+def disarm_share_poller() -> bool:
+    """Не давать share_inline запускать свой long-poll, остановить уже запущенный.
+
+    Подписки сами отвечают на inline «Поделиться» через answer_inline_query.
+    share_inline.py не правим: подменяем ensure_poller и, если поток уже жив,
+    не даём ему звать getUpdates (только поток с именем tg-updates).
+    """
+    try:
+        import share_inline as sh
+    except ImportError:
+        return False
+    if not getattr(sh, "_ensure_poller_orig", None):
+        sh._ensure_poller_orig = sh.ensure_poller
+    sh.ensure_poller = _ensure_poller_noop
+    sh._subs_owns_updates = True
+    t = (getattr(sh, "_POLLER", None) or {}).get("thread")
+    if t is not None and t.is_alive():
+        _block_share_getupdates_thread()
+        core.log("фоновый getUpdates «Поделиться» остановлен — читает поток подписок")
+    return True
+
+
+def rearm_share_poller() -> None:
+    """Вернуть share_inline.ensure_poller (для тестов / выключенного флага)."""
+    try:
+        import share_inline as sh
+    except ImportError:
+        return
+    orig = getattr(sh, "_ensure_poller_orig", None)
+    if orig is not None:
+        sh.ensure_poller = orig
+    sh._subs_owns_updates = False
+
+
+def _block_share_getupdates_thread() -> None:
+    """Уже запущенный поток share больше не вызывает getUpdates.
+
+    Подменяем requests.get только для потока с именем tg-updates: наш
+    long-poll (subs-updates) и остальной код идут в настоящий requests.
+    """
+    import requests
+    if getattr(requests.get, "_subs_share_block", False):
+        return
+    orig = requests.get
+
+    def get(*a, **k):
+        url = a[0] if a else k.get("url", "")
+        if threading.current_thread().name == SHARE_POLL_THREAD and "getUpdates" in str(url):
+            time.sleep(30)
+
+            class _Empty:
+                status_code = 200
+
+                def json(self):
+                    return {"ok": True, "result": []}
+
+            return _Empty()
+        return orig(*a, **k)
+
+    get._subs_share_block = True
+    requests.get = get
+
+
 def _answer_inline(token, iq):
     try:
         import share_inline
@@ -92,8 +178,7 @@ def _poll_loop(token, bot, should_run, http_get=None):
             fails = 0
         except Exception as e:
             fails += 1
-            if fails in (1, 10) or fails % 100 == 0:
-                core.log(f"getUpdates: {core.safe_err(e, token)}")
+            _log_poll_error(e, token, fails)
             time.sleep(min(60, 3 * fails))
 
 
@@ -125,10 +210,12 @@ def _start_poller(token, bot, should_run):
 def start(token, admin_id, should_run, offset, base=None):
     import subs_bot
     import subs_notify
+    disarm_share_poller()          # свой поток share не запускаем и останавливаем, если уже был
     tg = core.TG(token)
     bot = subs_bot.SubsBot(tg, core.Store(base), admin_id=admin_id)
     _STATE["offset"] = int(offset or 0)
     _STATE["bot"] = bot
+    _STATE["base"] = base
     _start_poller(token, bot, should_run)
     n = threading.Thread(target=_notify_loop, args=(subs_notify.Notifier(tg, base), should_run),
                          name="subs-notify", daemon=True)
@@ -137,13 +224,13 @@ def start(token, admin_id, should_run, offset, base=None):
     core.log("включены: приём апдейтов в фоне + рассылка (SUBSCRIPTIONS = True)")
 
 
-def get_updates(offset, previous, token, admin_id, should_run=None, once=False):
+def get_updates(offset, previous, token, admin_id, should_run=None, once=False, base=None):
     """Замена get_telegram_updates. Режим выбирается один раз за запуск процесса."""
     if _STATE["mode"] is None:
         _STATE["mode"] = "subs" if (not once and core.flag_on()) else "off"
         if _STATE["mode"] == "subs":
             try:
-                start(token, admin_id, should_run, offset)
+                start(token, admin_id, should_run, offset, base=base)
             except Exception as e:
                 _STATE["mode"] = "off"
                 core.log(f"не запустились ({type(e).__name__}) — работаю как раньше")

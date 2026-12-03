@@ -281,8 +281,10 @@ class SubsBot:
             else:
                 result["toast"] = "Меню устарело — нажмите /start"
 
+        # Сначала гасим «часики» на кнопке, потом пишем файл и меняем экран —
+        # иначе mutate (fcntl) задерживает ответ, а 1 с/чат на рассылку сюда не относится.
+        self._answer(cq, None)
         self.store.mutate_chat(chat_id, act)
-        self._answer(cq, result.get("toast"))
         if "screen" in result:
             text, kb = result["screen"]
             self._edit(chat_id, mid, text, kb)
@@ -302,7 +304,7 @@ class SubsBot:
         if kb:
             data["reply_markup"] = kb
         try:
-            self.tg.call("sendMessage", data, per_chat=True)
+            self.tg.call("sendMessage", data)
         except core.TGError as e:
             if e.blocked:
                 self.store.set_inactive(chat_id)

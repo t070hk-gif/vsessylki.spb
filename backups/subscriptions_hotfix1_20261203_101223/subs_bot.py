@@ -1,0 +1,323 @@
+"""Подписки на команды — диалог в личке бота (/start, кнопки).
+
+/start -> год -> группа (если в году их несколько) -> команды (галочки) ->
+«Сохранить». Можно добавить несколько возрастов, поправить или удалить.
+/stop — отписаться от всего, /my — мои подписки.
+callback_data начинаются с «s:», чтобы не путать с другими кнопками.
+"""
+from __future__ import annotations
+
+import html
+
+import subs_core as core
+
+COMMANDS = ("/start", "/stop", "/my", "/subs", "/help", "/menu")
+INTRO = ("Привет! Я бот канала ВСЕССЫЛКИ.СПБ 🏒\n"
+         "Выберите год рождения и команды — вечером накануне игры пришлю баннер "
+         "с расписанием, а когда матч начнётся — короткое уведомление. "
+         "Время можно изменить в «Мои подписки».")
+
+
+def _esc(s) -> str:
+    return html.escape(str(s or ""), quote=False)
+
+
+def _kb(rows) -> dict:
+    return {"inline_keyboard": [r for r in rows if r]}
+
+
+def _btn(text, data) -> dict:
+    return {"text": text, "callback_data": data}
+
+
+def _join_names(names: dict, limit: int = 6) -> str:
+    vals = list(names.values())
+    s = ", ".join(vals[:limit])
+    return s + (f" и ещё {len(vals) - limit}" if len(vals) > limit else "")
+
+
+def _notify_line(c: dict) -> str:
+    m = core.chat_notify(c)
+    if m == "evening":
+        return "⏰ Вечером накануне (после 22:00), сразу после поста в канале."
+    return f"⏰ В день игры около {m}:00 (МСК)."
+
+
+class SubsBot:
+    def __init__(self, tg: core.TG, store: core.Store = None, catalog: core.Catalog = None,
+                 admin_id=None):
+        self.tg = tg
+        self.store = store or core.Store()
+        self.catalog = catalog or core.Catalog(self.store.base)
+        self.admin_id = admin_id
+
+    # ---------- маршрутизация ----------
+    def wants(self, u: dict) -> bool:
+        """Это апдейт подписок? Остальное (админка, группа, inline) — не наше."""
+        cq = u.get("callback_query")
+        if cq:
+            return str(cq.get("data") or "").startswith("s:")
+        mcm = u.get("my_chat_member")
+        if mcm:
+            return (mcm.get("chat") or {}).get("type") == "private"
+        msg = u.get("message")
+        if not msg or (msg.get("chat") or {}).get("type") != "private":
+            return False
+        text = (msg.get("text") or "").strip()
+        cmd = text.split()[0].split("@")[0].lower() if text else ""
+        if cmd in COMMANDS:
+            return True
+        uid = (msg.get("from") or {}).get("id")
+        return self.admin_id is None or str(uid) != str(self.admin_id)  # личка админа — админке
+
+    def handle(self, u: dict) -> None:
+        if u.get("callback_query"):
+            return self._on_callback(u["callback_query"])
+        if u.get("my_chat_member"):
+            st = ((u["my_chat_member"].get("new_chat_member") or {}).get("status"))
+            chat_id = (u["my_chat_member"].get("chat") or {}).get("id")
+            if st in ("kicked", "left") and chat_id is not None:
+                self.store.set_inactive(chat_id)
+                core.log("чат заблокировал бота — подписки на паузе")
+            return
+        msg = u["message"]
+        chat_id = msg["chat"]["id"]
+        text = (msg.get("text") or "").strip()
+        cmd = text.split()[0].split("@")[0].lower() if text else ""
+        if cmd == "/stop":
+            self.store.mutate_chat(chat_id, lambda c: (c.update(subs={}, on=False), c.pop("draft", None)))
+            return self._send(chat_id, "🔕 Все подписки удалены. Вернуться — /start", None)
+        self.store.mutate_chat(chat_id, lambda c: (c.update(on=True), c.pop("draft", None)))
+        c = self.store.chat(chat_id)
+        if cmd in ("/start", "/menu") and not c.get("subs"):
+            text_, kb = self.screen_years(c, intro=True)
+        else:
+            text_, kb = self.screen_home(c)
+        self._send(chat_id, text_, kb)
+
+    # ---------- экраны ----------
+    def screen_home(self, c: dict):
+        subs = c.get("subs") or {}
+        if not subs:
+            return self.screen_years(c, intro=True)
+        lines = ["🔔 <b>Ваши подписки</b>"]
+        for age in sorted(subs):
+            lines.append(f"• {age} г.р.: {_esc(_join_names(subs[age]))}")
+        lines.append("")
+        lines.append(_notify_line(c))
+        lines.append("На старте матча пришлю уведомление." if core.chat_kickoff(c)
+                     else "Уведомление о старте выключено.")
+        rows = []
+        ages = sorted(subs)
+        for i in range(0, len(ages), 2):
+            rows.append([_btn(f"✏️ {a} г.р.", f"s:y:{a}") for a in ages[i:i + 2]])
+        rows.append([_btn("➕ Добавить возраст", "s:years")])
+        rows.append([_btn("⏰ Время уведомлений", "s:when")])
+        kick_l = "🔔 Старт матча: вкл" if core.chat_kickoff(c) else "🔕 Старт матча: выкл"
+        rows.append([_btn(kick_l, "s:kick")])
+        rows.append([_btn("🔕 Отписаться от всего", "s:stop")])
+        return "\n".join(lines), _kb(rows)
+
+    def screen_years(self, c: dict, intro: bool = False):
+        subs = c.get("subs") or {}
+        text = (INTRO + "\n\n" if intro else "") + "<b>Выберите год рождения:</b>"
+        rows, row = [], []
+        for age in core.AGES:
+            row.append(_btn(("✅ " if age in subs else "") + age, f"s:y:{age}"))
+            if len(row) == 3:
+                rows.append(row)
+                row = []
+        rows.append(row)
+        if subs:
+            rows.append([_btn("‹ Мои подписки", "s:home")])
+        return text, _kb(rows)
+
+    def screen_groups(self, c: dict):
+        d = c["draft"]
+        picked = d.get("pick") or {}
+        rows = []
+        for i, g in enumerate(d["groups"]):
+            n = sum(1 for k in self.catalog.teams(d["age"], g) if k in picked)
+            rows.append(_btn(f"Группа {g}" + (f" · ✅{n}" if n else ""), f"s:g:{i}"))
+        rows = [rows[i:i + 2] for i in range(0, len(rows), 2)]
+        rows.append([_btn("‹ Назад", "s:years")])
+        return f"<b>{d['age']} г.р.</b> — выберите группу:", _kb(rows)
+
+    def screen_teams(self, c: dict):
+        d = c["draft"]
+        picked = d.get("pick") or {}
+        names = self.catalog.teams(d["age"], d.get("group") or "")
+        keys = list(names)
+        d["keys"] = keys
+        title = f"<b>{d['age']} г.р.</b>" + (f", группа {d['group']}" if d.get("group") else "")
+        if not keys:
+            return (title + "\nПока не вижу команд этого года — список появится, когда на сайте "
+                    "опубликуют расписание.", _kb([[_btn("‹ Назад", "s:back")]]))
+        rows, row = [], []
+        for i, k in enumerate(keys):
+            row.append(_btn(("✅ " if k in picked else "") + names[k], f"s:t:{i}"))
+            if len(row) == 2:
+                rows.append(row)
+                row = []
+        rows.append(row)
+        n = len(picked)
+        rows.append([_btn("‹ Назад", "s:back"), _btn(f"💾 Сохранить" + (f" ({n})" if n else ""), "s:save")])
+        if d["age"] in (c.get("subs") or {}):
+            rows.append([_btn(f"🗑 Отписаться от {d['age']} г.р.", f"s:del:{d['age']}")])
+        other = [v for k, v in picked.items() if k not in names]
+        tail = f"\nУже выбраны в другой группе: {_esc(', '.join(other))}." if other else ""
+        return title + "\nОтметьте команды и нажмите «Сохранить»:" + tail, _kb(rows)
+
+    def screen_saved(self, c: dict, age: str):
+        names = (c.get("subs") or {}).get(age) or {}
+        if names:
+            text = (f"✅ Сохранено: <b>{age} г.р.</b> — {_esc(_join_names(names, 10))}.\n"
+                    "Вечером накануне игры пришлю баннер с расписанием, а на старте матча — "
+                    "уведомление. Время можно изменить в «Мои подписки».")
+        else:
+            text = f"Подписка на {age} г.р. удалена."
+        rows = [[_btn("➕ Добавить ещё возраст", "s:years")], [_btn("📋 Мои подписки", "s:home")]]
+        return text, _kb(rows)
+
+    def screen_when(self, c: dict):
+        cur = core.chat_notify(c, core.default_notify_mode(self.store.base))
+        text = ("<b>Когда присылать расписание?</b>\n"
+                "По умолчанию — вечером накануне, сразу после поста в канале (после 22:00).\n\n"
+                "Утренние слоты — в день игры, по Москве. Если первая игра раньше, чем через "
+                "2 часа после выбранного времени, пришлю за 2 часа до неё (не раньше 07:00).")
+
+        def mark(mode, label):
+            return ("✅ " if cur == mode else "") + label
+
+        rows = [[_btn(mark("evening", "Вечером накануне (после 22:00)"), "s:when:evening")],
+                [_btn(mark("07", "07:00"), "s:when:07"), _btn(mark("08", "08:00"), "s:when:08")],
+                [_btn(mark("09", "09:00"), "s:when:09"), _btn(mark("10", "10:00"), "s:when:10")],
+                [_btn("‹ Мои подписки", "s:home")]]
+        return text, _kb(rows)
+
+    # ---------- кнопки ----------
+    def _on_callback(self, cq: dict) -> None:
+        data = str(cq.get("data") or "")
+        msg = cq.get("message") or {}
+        chat = msg.get("chat") or {}
+        chat_id, mid = chat.get("id"), msg.get("message_id")
+        toast = None
+        if chat_id is None or chat.get("type") not in (None, "private"):
+            return self._answer(cq, None)
+        parts = data.split(":")
+        op = parts[1] if len(parts) > 1 else ""
+        arg = parts[2] if len(parts) > 2 else ""
+        result = {}
+
+        def act(c):
+            c["on"] = True
+            d = c.get("draft")
+            if op == "home":
+                c.pop("draft", None)
+                result["screen"] = self.screen_home(c)
+            elif op == "years":
+                c.pop("draft", None)
+                result["screen"] = self.screen_years(c)
+            elif op == "y" and arg in core.AGES:
+                groups = self.catalog.groups(arg) or [""]
+                c["draft"] = {"age": arg, "groups": groups, "group": None,
+                              "pick": dict((c.get("subs") or {}).get(arg) or {})}
+                if len(groups) > 1:
+                    result["screen"] = self.screen_groups(c)
+                else:
+                    c["draft"]["group"] = groups[0]
+                    result["screen"] = self.screen_teams(c)
+            elif op == "g" and d and arg.isdigit() and int(arg) < len(d.get("groups") or []):
+                d["group"] = d["groups"][int(arg)]
+                result["screen"] = self.screen_teams(c)
+            elif op == "t" and d and d.get("keys") is not None and arg.isdigit() and int(arg) < len(d["keys"]):
+                k = d["keys"][int(arg)]
+                names = self.catalog.teams(d["age"], d.get("group") or "")
+                pick = d.setdefault("pick", {})
+                if k in pick:
+                    pick.pop(k)
+                else:
+                    pick[k] = names.get(k, k)
+                result["screen"] = self.screen_teams(c)
+            elif op == "back" and d:
+                if len(d.get("groups") or []) > 1 and d.get("group") is not None:
+                    d["group"] = None
+                    result["screen"] = self.screen_groups(c)
+                else:
+                    c.pop("draft", None)
+                    result["screen"] = self.screen_years(c)
+            elif op == "save" and d:
+                age = d["age"]
+                if d.get("pick"):
+                    c.setdefault("subs", {})[age] = dict(d["pick"])
+                    result["toast"] = "Сохранено ✅"
+                else:
+                    (c.get("subs") or {}).pop(age, None)
+                    result["toast"] = "Команды не выбраны"
+                c.pop("draft", None)
+                result["screen"] = self.screen_saved(c, age)
+            elif op == "del" and arg in core.AGES:
+                (c.get("subs") or {}).pop(arg, None)
+                c.pop("draft", None)
+                result["toast"] = f"{arg} г.р. удалён"
+                result["screen"] = self.screen_home(c) if c.get("subs") else self.screen_years(c, intro=True)
+            elif op == "when":
+                if arg in core.NOTIFY_MODES:
+                    c["notify"] = arg
+                    result["toast"] = "Время сохранено"
+                result["screen"] = self.screen_when(c)
+            elif op == "kick":
+                c["kickoff"] = not core.chat_kickoff(c)
+                result["toast"] = "Старт матча: вкл" if c["kickoff"] else "Старт матча: выкл"
+                result["screen"] = self.screen_home(c)
+            elif op == "stop":
+                c.pop("draft", None)
+                result["screen"] = ("Отписаться от всех команд и возрастов?",
+                                    _kb([[_btn("Да, отписаться", "s:stop!"), _btn("Отмена", "s:home")]]))
+            elif op == "stop!":
+                c["subs"], c["on"] = {}, False          # запись чата удаляется целиком
+                c.pop("draft", None)
+                result["screen"] = ("🔕 Все подписки удалены. Вернуться — /start", None)
+            else:
+                result["toast"] = "Меню устарело — нажмите /start"
+
+        self.store.mutate_chat(chat_id, act)
+        self._answer(cq, result.get("toast"))
+        if "screen" in result:
+            text, kb = result["screen"]
+            self._edit(chat_id, mid, text, kb)
+
+    # ---------- Telegram ----------
+    def _answer(self, cq, text):
+        try:
+            data = {"callback_query_id": cq.get("id")}
+            if text:
+                data["text"] = text
+            self.tg.call("answerCallbackQuery", data)
+        except core.TGError:
+            pass
+
+    def _send(self, chat_id, text, kb):
+        data = {"chat_id": chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
+        if kb:
+            data["reply_markup"] = kb
+        try:
+            self.tg.call("sendMessage", data, per_chat=True)
+        except core.TGError as e:
+            if e.blocked:
+                self.store.set_inactive(chat_id)
+
+    def _edit(self, chat_id, mid, text, kb):
+        data = {"chat_id": chat_id, "message_id": mid, "text": text, "parse_mode": "HTML",
+                "disable_web_page_preview": True}
+        if kb:
+            data["reply_markup"] = kb
+        try:
+            self.tg.call("editMessageText", data)
+        except core.TGError as e:
+            if "not modified" in str(e):
+                return
+            if e.blocked:
+                self.store.set_inactive(chat_id)
+                return
+            self._send(chat_id, text, kb)     # старое сообщение не правится — шлём новое

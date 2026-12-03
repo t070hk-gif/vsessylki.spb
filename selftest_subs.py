@@ -17,6 +17,8 @@ import json
 import os
 import queue
 import shutil
+import threading
+import time
 import sys
 import tempfile
 import types
@@ -743,6 +745,215 @@ print(vb.get_telegram_updates(7), calls, rt.mode())
     shutil.rmtree(tmp, ignore_errors=True)
 
 
+def menu_speed_test():
+    """Ответ на кнопку без паузы 1 с/чат; answerCallbackQuery до записи файла."""
+    root = make_root()
+    r = Run(root)
+    clock = [0.0]
+    r.tg.CHAT_GAP = 1.0
+    r.tg.GLOBAL_GAP = 0.0
+    r.tg.clock = lambda: clock[0]
+    r.tg.sleep = lambda s: clock.__setitem__(0, clock[0] + s)
+    order = []
+    orig = r.store.mutate_chat
+
+    def tracked(chat_id, fn):
+        order.append(("mutate", [c["method"] for c in r.fake.calls]))
+        return orig(chat_id, fn)
+
+    r.store.mutate_chat = tracked
+    r.text(555, "/start")
+    ok(clock[0] < 0.05, "меню /start: sendMessage без паузы 1 с на чат")
+    n0 = len(r.fake.calls)
+    r.press(555, "2011")
+    methods = [c["method"] for c in r.fake.since(n0)]
+    ok(methods and methods[0] == "answerCallbackQuery",
+       "кнопка: сначала answerCallbackQuery, потом экран")
+    ok(order and "answerCallbackQuery" in order[-1][1],
+       "кнопка: answerCallbackQuery до записи subscriptions.json")
+    ok(clock[0] < 0.05, "кнопка меню: без паузы 1 с на чат (лимит только для рассылки)")
+    shutil.rmtree(root, ignore_errors=True)
+
+
+def _share_src() -> Path:
+    for p in (Path("/workspace/hockeyspb-preview/share_logo_health/share_inline.py"),
+              HERE.parent.parent / "share_logo_health" / "share_inline.py",
+              HERE.parent / "share_logo_health" / "share_inline.py",
+              Path.cwd() / "share_inline.py"):
+        if p.exists():
+            return p
+    raise FileNotFoundError("нет share_inline.py — нужен для проверки одного потребителя getUpdates")
+
+
+def _reset_runtime():
+    st = subs_runtime._STATE
+    st.clear()
+    st.update(mode=None, offset=0, poller=None, notifier=None)
+    while True:
+        try:
+            subs_runtime._Q.get_nowait()
+        except queue.Empty:
+            break
+    try:
+        subs_runtime.rearm_share_poller()
+    except Exception:
+        pass
+
+
+def share_poller_test():
+    """Настоящий share_inline: при флаге on — один потребитель getUpdates;
+    при флаге off — поток share работает как раньше."""
+    src = _share_src()
+    tmp = Path(tempfile.mkdtemp(prefix="subs_sharepoll_"))
+    shutil.copyfile(src, tmp / "share_inline.py")
+    (tmp / "config.py").write_text("SUBSCRIPTIONS = True\n", encoding="utf-8")
+    core.write_json_atomic(tmp / "live_snapshot.json", {})
+    # подменяем requests до импорта share_inline
+    prev_req = sys.modules.get("requests")
+    prev_share = sys.modules.get("share_inline")
+    sys.modules.pop("share_inline", None)
+    lock = threading.Lock()
+    names, concurrent, max_conc = [], [0], [0]
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {"ok": True, "result": []}
+
+        text = "{}"
+
+    def fake_get(*a, **k):
+        url = a[0] if a else k.get("url", "")
+        if "getUpdates" in str(url):
+            with lock:
+                names.append(threading.current_thread().name)
+                concurrent[0] += 1
+                max_conc[0] = max(max_conc[0], concurrent[0])
+            time.sleep(0.12)
+            with lock:
+                concurrent[0] -= 1
+        return FakeResp()
+
+    def fake_post(*a, **k):
+        return FakeResp()
+
+    fake_requests = types.SimpleNamespace(get=fake_get, post=fake_post)
+    sys.modules["requests"] = fake_requests
+    sys.path.insert(0, str(tmp))
+    try:
+        import share_inline as sh  # noqa: реальный модуль, свой ensure_poller / _poll_loop
+        ok(callable(sh.ensure_poller) and callable(sh.answer_inline_query),
+           "для проверки взят настоящий share_inline (ensure_poller + answer_inline_query)")
+
+        # --- 409 пишем один раз ---
+        _reset_runtime()
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            subs_runtime._log_poll_error(
+                "Conflict: terminated by other getUpdates request (409)", "1:X", 1)
+            subs_runtime._log_poll_error(
+                "Conflict: terminated by other getUpdates request (409)", "1:X", 2)
+        ok(buf.getvalue().count("второй потребитель getUpdates") == 1
+           and "1:X" not in buf.getvalue(),
+           "409 Conflict: одна понятная строка про второго потребителя, без токена")
+
+        # --- флаг on: share уже запущен, затем start() подписок — остаётся один потребитель ---
+        _reset_runtime()
+        del names[:]
+        concurrent[0] = max_conc[0] = 0
+        os.environ["SUBS_FORCE_FLAG"] = "1"
+        stop = threading.Event()
+        should = lambda: not stop.is_set()
+        sh.ensure_poller("123456:TEST-TOKEN", 0, should)
+        time.sleep(0.2)
+        ok("tg-updates" in names, "до takeover: поток share уже читает getUpdates")
+        subs_runtime.start("123456:TEST-TOKEN", 1, should, 0, base=tmp)
+        time.sleep(0.2)
+        del names[:]
+        concurrent[0] = max_conc[0] = 0
+        time.sleep(0.45)
+        after = list(names)
+        ok(after and all(n == "subs-updates" for n in after),
+           "флаг on: getUpdates читает только поток подписок (share остановлен)")
+        ok(max_conc[0] <= 1, "флаг on: одновременных потребителей getUpdates не больше одного")
+        stop.set()
+        time.sleep(0.2)
+        # снимаем заглушку getUpdates с потока share, даём запустить новый
+        fake_requests.get = fake_get
+        sys.modules["requests"] = fake_requests
+        if getattr(sh, "_POLLER", None) is not None:
+            sh._POLLER["thread"] = None
+
+        # --- флаг off: previous запускает share, поток подписок не стартует ---
+        _reset_runtime()
+        sh.ensure_poller = getattr(sh, "_ensure_poller_orig", sh.ensure_poller)
+        sh._subs_owns_updates = False
+        del names[:]
+        concurrent[0] = max_conc[0] = 0
+        os.environ["SUBS_FORCE_FLAG"] = "0"
+        stop2 = threading.Event()
+        should2 = lambda: not stop2.is_set()
+
+        def previous(offset):
+            sh.ensure_poller("123456:TEST-TOKEN", offset, should2)
+            return sh.drain()
+
+        out = subs_runtime.get_updates(0, previous, "123456:TEST-TOKEN", 1, should2,
+                                       once=False, base=tmp)
+        ok(subs_runtime.mode() == "off", "флаг off: режим off, прежний путь")
+        time.sleep(0.35)
+        ok("tg-updates" in names and "subs-updates" not in names,
+           "флаг off: поток share читает getUpdates, поток подписок не запущен")
+        stop2.set()
+
+        # --- порядок блоков: share после подписок → патч переставляет обёртку подписок в конец ---
+        import patch_vk_subs
+        share_wrap = (
+            '# === share_inline v1: ответы на inline «Поделиться» ===\n'
+            '_get_telegram_updates_direct = get_telegram_updates\n\n\n'
+            'def get_telegram_updates(offset: int) -> list:\n'
+            '    import share_inline\n'
+            '    if "--once" not in sys.argv:\n'
+            '        share_inline.ensure_poller(TG_BOT_TOKEN, offset, _role_allows_run)\n'
+            '        return share_inline.drain()\n'
+            '    return share_inline.filter_inline(TG_BOT_TOKEN, _get_telegram_updates_direct(offset))\n'
+            '# === /share_inline v1 ===\n'
+        )
+        stub = (
+            'import sys\nTG_BOT_TOKEN = "1:X"\n'
+            'def get_telegram_updates(offset):\n    return ["prev"]\n'
+            'def process_admin_messages(u):\n    return None\n'
+            'def _role_allows_run():\n    return True\n'
+        )
+        wrong = stub + "\n" + patch_vk_subs.BLOCK + "\n" + share_wrap + '\nif __name__ == "__main__":\n    pass\n'
+        ok(not patch_vk_subs.subs_block_is_last(wrong),
+           "если share вставлен позже, обёртка подписок не последняя")
+        fixed, moved = patch_vk_subs.ensure_subs_block_last(wrong)
+        ok(moved and patch_vk_subs.subs_block_is_last(fixed)
+           and fixed.rfind("# === subscriptions v1") > fixed.rfind("# === share_inline v1"),
+           "патч ставит обёртку подписок последней, поверх share")
+        fixed2, moved2 = patch_vk_subs.ensure_subs_block_last(fixed)
+        ok(not moved2, "повторная перестановка блока ничего не меняет")
+    finally:
+        os.environ["SUBS_FORCE_FLAG"] = "1"
+        _reset_runtime()
+        sys.modules.pop("share_inline", None)
+        if prev_share is not None:
+            sys.modules["share_inline"] = prev_share
+        if prev_req is not None:
+            sys.modules["requests"] = prev_req
+        else:
+            sys.modules.pop("requests", None)
+        try:
+            sys.path.remove(str(tmp))
+        except ValueError:
+            pass
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--transcript")
@@ -753,6 +964,8 @@ if __name__ == "__main__":
     if a.transcript:
         Path(a.transcript).write_text(json.dumps(run.transcript, ensure_ascii=False, indent=1), encoding="utf-8")
         print("transcript ->", a.transcript)
+    menu_speed_test()
+    share_poller_test()
     if a.patch_test:
         patch_test(Path(a.patch_test))
         print("ПАТЧ: ВСЁ OK")
