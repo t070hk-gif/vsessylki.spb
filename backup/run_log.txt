@@ -42594,3 +42594,5 @@
 03.12 19:06:00 запуск post_schedule.py
 03.12 19:06:00 запуск live_watcher.py
 03.12 19:07:00 запуск live_watcher.py
+03.12 19:08:00 запуск live_watcher.py
+03.12 19:08:00 запуск post_schedule.py
