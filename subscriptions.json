@@ -1,5 +1,15 @@
 {
  "chats": {
+  "159581407": {
+   "kickoff": true,
+   "notify": "evening",
+   "on": true,
+   "subs": {
+    "2011": {
+     "ска серебряные львы": "СКА Серебряные Львы"
+    }
+   }
+  },
   "7126221714": {
    "kickoff": true,
    "notify": "evening",
