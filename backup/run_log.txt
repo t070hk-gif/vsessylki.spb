@@ -42155,3 +42155,7 @@
 03.12 14:48:00 запуск post_schedule.py
 03.12 14:48:00 запуск live_watcher.py
 03.12 14:49:00 запуск live_watcher.py
+03.12 14:50:00 запуск post_schedule.py
+03.12 14:50:00 запуск live_watcher.py
+03.12 14:50:00 запуск health_check.py
+03.12 14:50:00 запуск post_standings.py
