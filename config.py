@@ -61,3 +61,6 @@ ANNOUNCE_ANALYTICS = True
 ANNOUNCE_ANALYTICS_TIDS = None  # None = все турниры fhspb; или {6573, ...}
 ANNOUNCE_ANALYTICS_FORM = False  # точки формы; выкл. = вариант 1 (место/игры + личные встречи)
 ANNOUNCE_PUBLISH_EVE_HOUR = 22  # пост на завтра после этого часа, Europe/Moscow
+
+SUBSCRIPTIONS = False  # подписки на команды в личке бота: python3 subs_flag.py on|off
+SUBSCRIPTIONS_DEFAULT_MODE = 'evening'  # вечер накануне после 22:00; своё время — в боте

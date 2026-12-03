@@ -2553,5 +2553,31 @@ def get_telegram_updates(offset: int) -> list:
 # === /share_inline v1 ===
 
 
+# === subscriptions v1: подписки на команды в личке (флаг SUBSCRIPTIONS) ===
+# Флаг выключен — прежний get_telegram_updates без изменений. Включён — getUpdates
+# читает фоновый поток subs_runtime (единственный потребитель): /start и кнопки
+# подписок обрабатывает сам, inline «Поделиться» отвечает через share_inline,
+# остальное отдаёт сюда, в process_admin_messages, как раньше. --once — по-старому.
+_get_telegram_updates_before_subs = get_telegram_updates
+
+
+def get_telegram_updates(offset: int) -> list:
+    try:
+        import subs_runtime as _subs_rt
+    except Exception as e:
+        print(f"[WARN] подписки не загрузились ({type(e).__name__}) — работаю как раньше")
+        return _get_telegram_updates_before_subs(offset)
+    try:
+        return _subs_rt.get_updates(offset, _get_telegram_updates_before_subs, TG_BOT_TOKEN,
+                                    globals().get("ADMIN_TELEGRAM_USER_ID"),
+                                    globals().get("_role_allows_run"), once="--once" in sys.argv)
+    except Exception as e:
+        print(f"[WARN] подписки: {type(e).__name__}")
+        if _subs_rt.poller_owned():
+            return []            # getUpdates уже читает фоновый поток — второго потребителя не создаём
+        return _get_telegram_updates_before_subs(offset)
+# === /subscriptions v1 ===
+
+
 if __name__ == "__main__":
     main()
