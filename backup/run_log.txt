@@ -41854,3 +41854,5 @@
 03.12 11:50:00 запуск live_watcher.py
 03.12 11:50:00 запуск post_standings.py
 03.12 11:51:00 запуск live_watcher.py
+03.12 11:52:00 запуск live_watcher.py
+03.12 11:52:00 запуск post_schedule.py
