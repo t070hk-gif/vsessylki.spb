@@ -1538,7 +1538,9 @@ def process_pending_friendly_matches(state: dict) -> None:
                                               owner_id=entry["owner_id"],
                                               video_id=f"{entry['owner_id']}_{entry['id']}")
         except Exception as e:
-            fx, why = None, str(e)
+            print(f"[WARN] Отложенное видео {entry['id']}: сверка с расписанием не удалась ({e}) — повторю позже")
+            pending[vid_str] = entry
+            continue
         if fx:
             written = register_official_video(fx, video_url, title)
             print(f"[OK] Отложенное видео {entry['id']} — официальный матч {fx['date']} "
