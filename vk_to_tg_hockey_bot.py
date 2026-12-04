@@ -2615,5 +2615,29 @@ def vk_get_group_videos(*args, **kwargs):
             if v.get("live") or v.get("upcoming") or (v.get("date") or 0) >= border]
 
 
+
+
+# --- запланированные и идущие трансляции: VK отдаёт их в video.get, а основной способ бота — нет ---
+_vk_get_group_videos_v3 = vk_get_group_videos
+
+
+def vk_get_group_videos(access_token, group_id, *args, **kwargs):
+    videos = list(_vk_get_group_videos_v3(access_token, group_id, *args, **kwargs) or [])
+    try:
+        tok = _vk_service_key() or access_token
+        r = requests.get("https://api.vk.com/method/video.get", timeout=20,
+                         params={"owner_id": -abs(int(group_id)), "count": 100,
+                                 "access_token": tok, "v": "5.199"}).json()
+        if "error" in r:
+            print(f"[WARN] трансляции группы {group_id}: {r['error'].get('error_msg')}")
+        else:
+            have = {v.get("id") for v in videos}
+            videos += [v for v in r["response"]["items"]
+                       if (v.get("live") or v.get("upcoming")) and v.get("id") not in have]
+    except Exception as e:
+        print(f"[WARN] трансляции группы {group_id} не получены: {e}")
+    return videos
+
+
 if __name__ == "__main__":
     main()
