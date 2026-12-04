@@ -64,3 +64,17 @@ ANNOUNCE_PUBLISH_EVE_HOUR = 22  # пост на завтра после этог
 
 SUBSCRIPTIONS = True  # подписки на команды в личке бота: python3 subs_flag.py on|off
 SUBSCRIPTIONS_DEFAULT_MODE = 'evening'  # вечер накануне после 22:00; своё время — в боте
+
+
+# --- не просим у серверов сжатие zstd: ответ VK не распаковывается
+#     («Already at the end of a Zstandard frame») ---
+try:
+    import requests.sessions as _rs, requests.utils as _ru
+    _orig_default_headers = _ru.default_headers
+    def _default_headers_no_zstd():
+        h = _orig_default_headers()
+        h["Accept-Encoding"] = "gzip, deflate"
+        return h
+    _rs.default_headers = _ru.default_headers = _default_headers_no_zstd
+except Exception as _e:
+    print(f"[WARN] не удалось отключить zstd: {_e}")
