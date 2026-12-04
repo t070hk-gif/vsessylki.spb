@@ -43233,3 +43233,5 @@
 04.12 11:30:01 запуск health_check.py
 04.12 11:30:01 запуск live_watcher.py
 04.12 11:31:00 запуск live_watcher.py
+04.12 11:32:00 запуск live_watcher.py
+04.12 11:32:00 запуск post_schedule.py
