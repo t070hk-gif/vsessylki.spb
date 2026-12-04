@@ -2579,5 +2579,23 @@ def get_telegram_updates(offset: int) -> list:
 # === /subscriptions v1 ===
 
 
+
+
+# --- архивные видео (игра давно прошла) не публикуем: после сбоя бот мог разом «догнать» старый каталог ---
+ARCHIVE_MAX_AGE_DAYS = 10
+_parse_video_title_v2 = parse_video_title
+
+
+def parse_video_title(title, *args, **kwargs):
+    r = _parse_video_title_v2(title, *args, **kwargs)
+    try:
+        if (r and r.get("teams") and r.get("date")
+                and (datetime.now() - datetime.strptime(r["date"], "%d.%m.%Y")).days > ARCHIVE_MAX_AGE_DAYS):
+            r["teams"], r["alt_teams"], r["teams_verified"] = None, None, False
+    except ValueError:
+        pass
+    return r
+
+
 if __name__ == "__main__":
     main()
