@@ -43385,3 +43385,4 @@
 04.12 13:00:01 запуск health_check.py
 04.12 13:00:01 запуск post_standings.py
 04.12 13:00:01 запуск live_watcher.py
+04.12 13:01:00 запуск live_watcher.py
