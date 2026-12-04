@@ -2599,5 +2599,21 @@ def parse_video_title(title, *args, **kwargs):
     return r
 
 
+
+
+# --- смотрим только свежие видео групп: старые не перепроверяем и не публикуем ---
+RECENT_VIDEO_DAYS = 7
+_vk_get_group_videos_all = vk_get_group_videos
+
+
+def vk_get_group_videos(*args, **kwargs):
+    videos = _vk_get_group_videos_all(*args, **kwargs)
+    if not videos:
+        return videos
+    border = time.time() - RECENT_VIDEO_DAYS * 86400
+    return [v for v in videos
+            if v.get("live") or v.get("upcoming") or (v.get("date") or 0) >= border]
+
+
 if __name__ == "__main__":
     main()
