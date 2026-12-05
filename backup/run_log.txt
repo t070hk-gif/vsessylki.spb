@@ -45932,3 +45932,5 @@
 06.12 01:18:01 запуск live_watcher.py
 06.12 01:19:00 запуск live_watcher.py
 06.12 01:37:01 пропуск live_watcher.py: синхронизация 1047 с назад
+06.12 01:38:01 запуск live_watcher.py
+06.12 01:38:01 запуск post_schedule.py
