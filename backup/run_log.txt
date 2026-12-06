@@ -46310,3 +46310,4 @@
 06.12 05:50:00 запуск live_watcher.py
 06.12 05:50:00 запуск post_standings.py
 06.12 05:50:00 запуск post_schedule.py
+06.12 05:51:00 запуск live_watcher.py
