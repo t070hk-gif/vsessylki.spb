@@ -154,6 +154,17 @@ def match_button_text(time_s, team1, team2) -> str:
     return prefix + _clip(a, left) + sep + _clip(b, budget - left)
 
 
+def _fit(lines, limit=1020):
+    """Подпись не длиннее лимита Telegram, обрезка только по целым строкам (теги не рвутся)."""
+    tail = "\n…остальные матчи — в посте канала"
+    out = []
+    for l in lines:
+        if len("\n".join(out + [l])) + len(tail) > limit:
+            return "\n".join(out) + tail
+        out.append(l)
+    return "\n".join(out)
+
+
 class Notifier:
     def __init__(self, tg: core.TG, base: Path = None, dry_run: bool = False):
         self.tg = tg
@@ -277,8 +288,7 @@ class Notifier:
         if kickoff:
             lines.append("\nВ начале матча пришлю уведомление.")
         buttons.append([{"text": "⚙️ Мои подписки", "callback_data": "s:home"}])
-        text = "\n".join(lines)
-        return text[:1020], {"inline_keyboard": buttons}
+        return _fit(lines), {"inline_keyboard": buttons}
 
     def kick_buttons(self, age, sk, e, m, posted) -> list:
         """По одной кнопке в ряд: страница игры, трансляции, пост канала."""
