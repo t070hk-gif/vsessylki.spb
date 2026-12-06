@@ -47274,3 +47274,5 @@
 06.12 21:40:01 запуск post_standings.py
 06.12 21:40:01 запуск post_schedule.py
 06.12 21:41:00 запуск live_watcher.py
+06.12 21:42:00 запуск live_watcher.py
+06.12 21:42:00 запуск post_schedule.py
