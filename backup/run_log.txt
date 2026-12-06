@@ -47430,3 +47430,4 @@
 06.12 23:30:00 запуск post_standings.py
 06.12 23:30:00 запуск live_watcher.py
 06.12 23:30:00 запуск post_schedule.py
+06.12 23:31:01 запуск live_watcher.py
