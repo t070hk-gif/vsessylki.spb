@@ -1514,6 +1514,24 @@ def _self_test():
     print("festive self-test: ok")
 
 
+
+
+# --- картинка результатов: украшаем только шапку (баннер 1200x260), карточки матчей не трогаем ---
+_overlay_full = overlay
+
+
+def overlay(img, seed=7, frame=None, frames=24, date_label=None, date=None):
+    w, h = img.size
+    hh = int(round(260 * w / 1200))
+    if h <= hh * 1.3:
+        return _overlay_full(img, seed, frame, frames, date_label, date)
+    d = date or _date_from_still(img, date_label)
+    head = _overlay_full(img.crop((0, 0, w, hh)), seed, frame, frames, date_label, d)
+    out = img.convert("RGB").copy()
+    out.paste(head.convert("RGB"), (0, 0))
+    return out
+
+
 if __name__ == "__main__":
     import sys
 
