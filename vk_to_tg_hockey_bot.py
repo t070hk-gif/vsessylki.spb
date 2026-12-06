@@ -2238,6 +2238,16 @@ def check_groups_once(state: dict, access_token: str) -> None:
                 save_state(state)
                 continue
 
+            if parsed.get("date_source") == "upload" and video.get("live_status") == "upcoming":
+                _fx = _find_upcoming_fixture(parsed)          # анонс без даты: ищем матч по командам, возрасту, времени
+                if _fx:
+                    _w = register_official_video(_fx, f"https://vk.com/video{video['owner_id']}_{video['id']}", title)
+                    print(f"[OK] Анонс {video['id']} без даты — официальный матч {_fx['date']} {_fx.get('time')} "
+                          f"{_fx['team1']} — {_fx['team2']} ({_fx.get('age')}){'' if _w else ', ссылка уже была'}: {title}")
+                    seen_video_ids.add(video["id"])
+                    state[key] = sorted(seen_video_ids)
+                    save_state(state)
+                    continue
             if parsed.get("date_source") == "upload" and video.get("live_status") == "started":
                 parsed["date"] = datetime.now().strftime("%d.%m.%Y")      # трансляция идёт — игра сегодня
             elif parsed.get("date_source") == "upload" and video.get("live_status") == "upcoming":
@@ -2637,6 +2647,29 @@ def vk_get_group_videos(access_token, group_id, *args, **kwargs):
     except Exception as e:
         print(f"[WARN] трансляции группы {group_id} не получены: {e}")
     return videos
+
+
+
+
+# --- анонс без даты: официальный матч на ближайшие дни по командам, возрасту и времени ---
+UNDATED_LOOKAHEAD_DAYS = 7
+
+
+def _find_upcoming_fixture(parsed):
+    from datetime import timedelta
+    parts = re.split(r"\s+[-–—]\s+", parsed.get("teams") or "", maxsplit=1)
+    if len(parts) != 2:
+        return None
+    a, c = frozenset(_stems(parts[0])), frozenset(_stems(parts[1]))
+    if not a or not c:
+        return None
+    today = datetime.now().date()
+    days = {(today + timedelta(days=i)).strftime("%d.%m.%Y") for i in range(UNDATED_LOOKAHEAD_DAYS + 1)}
+    hits = [x for x in _official_fixtures() if x.get("date") in days
+            and (not parsed.get("age") or x.get("age") == parsed["age"])
+            and (not parsed.get("time") or x.get("time") == parsed["time"])
+            and {frozenset(_stems(x.get("team1", ""))), frozenset(_stems(x.get("team2", "")))} == {a, c}]
+    return hits[0] if len(hits) == 1 else None
 
 
 if __name__ == "__main__":
