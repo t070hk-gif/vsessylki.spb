@@ -623,6 +623,25 @@ def status():
           f" с компьютера {meta.get('host')}")
 
 
+
+
+# --- повтор сетевых git-команд при обрыве связи ---
+_git_once = git
+_NET_ERR = ("Connection closed", "Connection reset", "timed out", "нет ответа",
+            "Could not resolve", "Broken pipe", "unexpected disconnect", "early EOF")
+
+
+def git(*args, cwd=BOT, check=True):
+    pauses = (10, 30) if args and args[0] in ("push", "fetch", "ls-remote") else ()
+    for pause in (*pauses, None):
+        try:
+            return _git_once(*args, cwd=cwd, check=check)
+        except RuntimeError as e:
+            if pause is None or not any(x in str(e) for x in _NET_ERR):
+                raise
+            time.sleep(1 if TEST else pause)
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "setup-primary":
