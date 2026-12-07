@@ -402,3 +402,48 @@ def _callback_join(self, cq):
 
 _SubsCls.handle = _handle_join
 _SubsCls._on_callback = _callback_join
+
+
+# --- логотип отдельным сообщением перед приветствием (новым пользователям) ---
+LOGO_FILE = "welcome_logo.jpg"
+_LOGO_ID_FILE = "subscriptions_logo.json"
+
+
+def _send_logo(self, chat_id):
+    try:
+        base = self.store.base
+        logo = base / LOGO_FILE
+        if not logo.exists():
+            return
+        if "tg" not in _TG:
+            from config import TG_BOT_TOKEN
+            _TG["tg"] = core.TG(TG_BOT_TOKEN)
+        st = logo.stat(); fkey = f"{int(st.st_mtime)}|{st.st_size}"
+        ids = core.read_json(base / _LOGO_ID_FILE, {})
+        if ids.get("key") == fkey and ids.get("file_id"):
+            _TG["tg"].call("sendPhoto", {"chat_id": chat_id, "photo": ids["file_id"]})
+            return
+        with open(logo, "rb") as fh:
+            res = _TG["tg"].call("sendPhoto", {"chat_id": chat_id}, files={"photo": fh}, timeout=60) or {}
+        ph = res.get("photo") or []
+        if ph:
+            core.write_json_atomic(base / _LOGO_ID_FILE, {"key": fkey, "file_id": ph[-1]["file_id"]})
+    except Exception as e:
+        core.log(f"логотип не отправлен ({e}) — продолжаю без него")
+
+
+_handle_before_logo = _SubsCls.handle
+
+
+def _handle_logo(self, u):
+    msg = u.get("message") or {}
+    chat = msg.get("chat") or {}
+    text = (msg.get("text") or "").strip()
+    cmd = text.split()[0].split("@")[0].lower() if text else ""
+    if (cmd in ("/start", "/menu") and chat.get("id") is not None
+            and chat.get("type") in (None, "private") and not self.store.chat(chat["id"]).get("subs")):
+        _send_logo(self, chat["id"])
+    return _handle_before_logo(self, u)
+
+
+_SubsCls.handle = _handle_logo
