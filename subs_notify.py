@@ -434,9 +434,12 @@ class Notifier:
                     candidates.append((tomorrow, items_tmr))
                 if items_today:
                     candidates.append((today, items_today))
+                candidates = [(gd, [it for it in its if it[0] == _sk])
+                              for gd, its in candidates for _sk in dict.fromkeys(it[0] for it in its)]
                 for game_date, items in candidates:
-                    key = f"{chat_id}|{age}|{game_date.isoformat()}"
-                    if key in sent["day"]:
+                    _old_key = f"{chat_id}|{age}|{game_date.isoformat()}"
+                    key = f"{_old_key}|{items[0][0]}"
+                    if key in sent["day"] or _old_key in sent["day"]:
                         continue
                     starts = [s for s in (_start_of(it[2].get("date") or it[1].get("date_label"),
                                                      it[2].get("time"))
@@ -450,7 +453,7 @@ class Notifier:
                         if starts and not pending:
                             continue              # всё уже началось — хватит уведомлений о старте
                     any_started = any(s <= now for s in starts)
-                    img = self._pick_day_image(items, any_started)
+                    img = self._subs_image(items, any_started)
                     text, kb = self.day_message(age, items, posted, mine, when=when, kickoff=kick_on)
                     r = self._send(chat_id, "day", text, kb, media=img if img[0] else None, sent=sent)
                     if r == "blocked":
@@ -467,6 +470,80 @@ class Notifier:
             core.log(f"день игры: {stats['day']}, старт матча: {stats['kick']}, недоступно: {stats['blocked']}")
         return stats
 
+
+
+
+
+# --- персональный баннер: только матчи выбранных команд ---
+def _subs_image(self, items, any_started):
+    import hashlib
+    sk, e, _m, label, group = items[0]
+    mine = [it[2] for it in items]
+    if len(mine) >= len(e.get("matches") or []):
+        return self._pick_day_image(items, any_started)
+    try:
+        if str(self.base) not in sys.path:
+            sys.path.insert(0, str(self.base))
+        import announce_hooks as ah
+        if not ah.all_matches_started(mine):
+            dg = hashlib.md5("|".join(sorted(f"{m.get('time')}|{m.get('team1')}|{m.get('team2')}" for m in mine)).encode()).hexdigest()[:10]
+            title = (core.load_posted(self.base).get(sk) or {}).get("title") or e.get("title") or label or ""
+            res = ah._announce_image(f"{sk}__subs_{dg}", self._base_banner(sk, e, group), mine,
+                                     title, None, tid=ah._tid_from_key(sk, mine), spb_lookup={})
+            path = res[0] if isinstance(res, tuple) else res
+            if path and "__subs_" in str(path) and Path(path).exists():
+                return Path(path), "photo"
+    except Exception as ex:
+        core.log(f"персональный баннер не собрался ({ex}) — баннер турнира")
+    b = self._base_banner(sk, e, group)
+    return (b, "photo") if b is not None and b.exists() else (None, None)
+
+
+Notifier._subs_image = _subs_image
+
+
+# --- уведомления только участникам группы ---
+MEMBER_TTL, REMIND_EVERY, _MEMBER_FILE = 3600, 86400, "subscriptions_members.json"
+_send_unchecked = Notifier._send
+
+
+def _member_check(self, chat_id):
+    import time as _t
+    path = self.base / _MEMBER_FILE
+    cache = core.read_json(path, {})
+    rec = cache.get(str(chat_id)) or {}
+    if _t.time() - rec.get("t", 0) < MEMBER_TTL:
+        return rec.get("ok", True), cache, path
+    try:
+        r = self.tg.call("getChatMember", {"chat_id": "@" + core.CHANNEL_USERNAME, "user_id": chat_id}) or {}
+        st = r.get("status")
+        ok = st in ("member", "administrator", "creator") or (st == "restricted" and r.get("is_member"))
+    except core.TGError as e:
+        core.log(f"проверка членства не удалась ({e}) — отправляю как обычно")
+        return True, cache, path
+    rec.update(t=_t.time(), ok=bool(ok)); cache[str(chat_id)] = rec
+    core.write_json_atomic(path, cache)
+    return bool(ok), cache, path
+
+
+def _send_members_only(self, chat_id, kind, text, kb, media=None, sent=None):
+    import time as _t
+    if self.dry_run:
+        return _send_unchecked(self, chat_id, kind, text, kb, media, sent)
+    ok, cache, path = _member_check(self, chat_id)
+    if ok:
+        return _send_unchecked(self, chat_id, kind, text, kb, media, sent)
+    rec = cache.setdefault(str(chat_id), {})
+    if _t.time() - rec.get("remind", 0) > REMIND_EVERY:
+        url = f"https://t.me/{core.CHANNEL_USERNAME}"
+        _send_unchecked(self, chat_id, "member_reminder",
+                        f'Уведомления о матчах приходят только участникам группы <a href="{url}">ВСЕССЫЛКИ.СПБ</a>. '
+                        "Вступите — и они включатся сами в течение часа.", None)
+        rec["remind"] = _t.time(); core.write_json_atomic(path, cache)
+    return False
+
+
+Notifier._send = _send_members_only
 
 
 def main(argv=None):
