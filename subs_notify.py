@@ -546,6 +546,77 @@ def _send_members_only(self, chat_id, kind, text, kb, media=None, sent=None):
 Notifier._send = _send_members_only
 
 
+
+
+# --- «Матч окончен»: счёт по матчам выбранных команд, без фамилий ---
+FINAL_WINDOW_H = 6
+_tick_before_final = Notifier.tick
+
+
+def _final_tick(self, now=None):
+    now = now or core.moscow_now()
+    today = now.date()
+    chats = self.store.active_chats()
+    games = self.todays(today)
+    if not chats or not games:
+        return 0
+    posted = core.load_posted(self.base)
+    sent = self.sent_state.load()
+    done = 0
+    for chat_key, c in chats.items():
+        chat_id = int(chat_key) if str(chat_key).lstrip("-").isdigit() else chat_key
+        if not core.chat_kickoff(c):
+            continue
+        blocked = False
+        for age, sel in sorted((c.get("subs") or {}).items()):
+            if blocked:
+                break
+            mine = set(sel)
+            for sk, e, m, label, group in games.get(age, []):
+                if not ((_keys(m.get("team1")) | _keys(m.get("team2"))) & mine) or not m.get("score"):
+                    continue
+                st = _start_of(m.get("date") or e.get("date_label"), m.get("time"))
+                if st is None or not (st <= now < st + dt.timedelta(hours=FINAL_WINDOW_H)):
+                    continue
+                mk = m.get("match_id") or "|".join(sorted(_keys(m.get("team1")) | _keys(m.get("team2"))))
+                key = f"final|{chat_id}|{age}|{today.isoformat()}|{mk}"
+                if key in sent["kick"]:
+                    continue
+                t1, t2 = core.display(m.get("team1") or ""), core.display(m.get("team2") or "")
+                text = (f"🏁 <b>Матч окончен · {age} г.р.</b>\n{_esc(label or '')}\n\n"
+                        f"{_esc(t1)} <b>{_esc(m['score'])}</b> {_esc(t2)}")
+                rows = []
+                post = posted.get(sk) or {}
+                if post.get("message_id"):
+                    rows.append([{"text": "📣 Пост в канале", "url": _post_url(e.get("topic_id"), post["message_id"])}])
+                rows.append([{"text": "⚙️ Мои подписки", "callback_data": "s:home"}])
+                r = self._send(chat_id, "final", text, {"inline_keyboard": rows}, sent=sent)
+                if r == "blocked":
+                    blocked = True
+                    break
+                if r:
+                    sent["kick"][key] = now.isoformat(timespec="minutes")
+                    done += 1
+    if done and not self.dry_run:
+        self.sent_state.save(sent, today)
+    if done:
+        core.log(f"матч окончен: {done}")
+    return done
+
+
+def _tick_with_final(self, now=None):
+    stats = _tick_before_final(self, now)
+    try:
+        stats["final"] = _final_tick(self, now)
+    except Exception as ex:
+        core.log(f"уведомление «матч окончен» не отправлено: {ex}")
+    return stats
+
+
+Notifier._final_tick = _final_tick
+Notifier.tick = _tick_with_final
+
+
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(description="Подписки: рассылка в личку (ручной прогон)")
