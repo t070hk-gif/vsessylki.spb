@@ -409,10 +409,24 @@ LOGO_FILE = "welcome_logo.jpg"
 _LOGO_ID_FILE = "subscriptions_logo.json"
 
 
+
+def _seasonal_logo(base):
+    """Логотип по сезону: новогодний в праздники, иначе обычный (те же файлы, что у аватарки группы)."""
+    try:
+        import festive
+        ny = festive.in_season()
+    except Exception:
+        ny = False
+    for f in (("group_ny.png", "group.png") if ny else ("group.png",)):
+        if (base / "avatars" / f).exists():
+            return base / "avatars" / f
+    return base / LOGO_FILE
+
+
 def _send_logo(self, chat_id):
     try:
         base = self.store.base
-        logo = base / LOGO_FILE
+        logo = _seasonal_logo(base)
         if not logo.exists():
             return
         if "tg" not in _TG:
