@@ -12,10 +12,12 @@ import html
 import subs_core as core
 
 COMMANDS = ("/start", "/stop", "/my", "/subs", "/help", "/menu")
-INTRO = ("Привет! Я бот канала ВСЕССЫЛКИ.СПБ 🏒\n"
-         "Выберите год рождения и команды — вечером накануне игры пришлю баннер "
-         "с расписанием, а когда матч начнётся — короткое уведомление. "
-         "Время можно изменить в «Мои подписки».")
+INTRO = ("👋 Привет! Я бот группы ВСЕССЫЛКИ.СПБ — детский хоккей Санкт-Петербурга 🏒\n\n"
+         "Выберите год рождения и свои команды, и я буду присылать:\n"
+         "📅 расписание игр — вечером накануне или утром в день матча\n"
+         "▶️ уведомление о начале матча со ссылкой на трансляцию\n"
+         "🏁 результат после игры\n\n"
+         "Время рассылки можно изменить в «Мои подписки».")
 
 
 def _esc(s) -> str:
@@ -323,3 +325,80 @@ class SubsBot:
                 self.store.set_inactive(chat_id)
                 return
             self._send(chat_id, text, kb)     # старое сообщение не правится — шлём новое
+
+
+# --- /start: проверка участия в группе ВСЕССЫЛКИ.СПБ ---
+JOIN_TEXT = ("👋 Привет! Я бот группы ВСЕССЫЛКИ.СПБ — детский хоккей Санкт-Петербурга 🏒\n\n"
+             "Уведомления о матчах ваших команд приходят участникам группы.\n"
+             "Вступите в группу и нажмите «Я вступил, проверить».")
+_TG = {}
+
+
+def _join_screen():
+    url = f"https://t.me/{core.CHANNEL_USERNAME}"
+    return JOIN_TEXT, _kb([[{"text": "📣 Вступить в ВСЕССЫЛКИ.СПБ", "url": url}],
+                           [_btn("✅ Я вступил, проверить", "s:join")]])
+
+
+def _is_member(self, user_id):
+    """True — в группе (или Telegram не ответил); результат кладём в кэш рассылки."""
+    import time as _t
+    try:
+        if "tg" not in _TG:
+            from config import TG_BOT_TOKEN
+            _TG["tg"] = core.TG(TG_BOT_TOKEN)
+        r = _TG["tg"].call("getChatMember", {"chat_id": "@" + core.CHANNEL_USERNAME, "user_id": user_id}) or {}
+        st = r.get("status")
+        ok = st in ("member", "administrator", "creator") or (st == "restricted" and r.get("is_member"))
+    except Exception as e:
+        core.log(f"проверка участия в /start не удалась ({e}) — пускаю дальше")
+        return True
+    try:
+        path = self.store.base / "subscriptions_members.json"
+        cache = core.read_json(path, {})
+        cache.setdefault(str(user_id), {}).update(t=_t.time(), ok=bool(ok))
+        core.write_json_atomic(path, cache)
+    except Exception:
+        pass
+    return bool(ok)
+
+
+_SubsCls = next(v for v in list(globals().values())
+                if isinstance(v, type) and hasattr(v, "screen_years") and hasattr(v, "_on_callback"))
+_handle_orig = _SubsCls.handle
+_callback_orig = _SubsCls._on_callback
+
+
+def _handle_join(self, u):
+    msg = u.get("message") or {}
+    chat = msg.get("chat") or {}
+    text = (msg.get("text") or "").strip()
+    cmd = text.split()[0].split("@")[0].lower() if text else ""
+    if (cmd in ("/start", "/menu") and chat.get("id") is not None
+            and chat.get("type") in (None, "private") and not _is_member(self, chat["id"])):
+        self.store.mutate_chat(chat["id"], lambda c: c.update(on=True))
+        t, kb = _join_screen()
+        return self._send(chat["id"], t, kb)
+    return _handle_orig(self, u)
+
+
+def _callback_join(self, cq):
+    if str(cq.get("data") or "") != "s:join":
+        return _callback_orig(self, cq)
+    msg = cq.get("message") or {}
+    chat = msg.get("chat") or {}
+    uid = (cq.get("from") or {}).get("id") or chat.get("id")
+    if chat.get("id") is None:
+        return self._answer(cq, None)
+    if _is_member(self, uid):
+        self._answer(cq, "Готово ✅")
+        c = self.store.chat(chat["id"])
+        t, kb = self.screen_home(c) if c.get("subs") else self.screen_years(c, intro=True)
+    else:
+        self._answer(cq, "Пока не вижу вас в группе — вступите и нажмите ещё раз")
+        t, kb = _join_screen()
+    self._edit(chat["id"], msg.get("message_id"), t, kb)
+
+
+_SubsCls.handle = _handle_join
+_SubsCls._on_callback = _callback_join
