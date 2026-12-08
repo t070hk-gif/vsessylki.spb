@@ -49763,3 +49763,4 @@
 08.12 16:00:00 запуск health_check.py
 08.12 16:00:00 запуск post_standings.py
 08.12 16:00:00 запуск post_schedule.py
+08.12 16:01:00 запуск live_watcher.py
