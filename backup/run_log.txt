@@ -50070,3 +50070,4 @@
 08.12 21:57:00 запуск live_watcher.py
 08.12 21:58:00 запуск post_schedule.py
 08.12 21:58:00 запуск live_watcher.py
+08.12 21:59:01 запуск live_watcher.py
