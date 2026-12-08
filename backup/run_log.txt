@@ -49032,3 +49032,5 @@
 08.12 08:50:00 запуск health_check.py
 08.12 08:50:00 запуск post_standings.py
 08.12 08:51:00 запуск live_watcher.py
+08.12 08:52:01 запуск live_watcher.py
+08.12 08:52:01 запуск post_schedule.py
