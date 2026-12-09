@@ -50821,3 +50821,5 @@
 09.12 13:10:00 запуск post_standings.py
 09.12 13:10:00 запуск live_watcher.py
 09.12 13:11:00 запуск live_watcher.py
+09.12 13:12:00 запуск live_watcher.py
+09.12 13:12:00 запуск post_schedule.py
