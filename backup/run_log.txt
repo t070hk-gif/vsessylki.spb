@@ -51099,3 +51099,5 @@
 09.12 15:54:01 запуск live_watcher.py
 09.12 15:54:01 запуск post_schedule.py
 09.12 15:55:00 запуск live_watcher.py
+09.12 15:56:00 запуск live_watcher.py
+09.12 15:56:00 запуск post_schedule.py
