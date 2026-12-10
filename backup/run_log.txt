@@ -52380,3 +52380,4 @@
 10.12 11:31:00 запуск live_watcher.py
 10.12 11:32:01 запуск live_watcher.py
 10.12 11:32:01 запуск post_schedule.py
+10.12 11:33:00 запуск live_watcher.py
