@@ -52002,3 +52002,4 @@
 10.12 07:50:00 запуск post_standings.py
 10.12 07:50:00 запуск live_watcher.py
 10.12 07:50:00 запуск health_check.py
+10.12 07:51:00 запуск live_watcher.py
