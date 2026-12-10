@@ -52190,3 +52190,5 @@
 10.12 09:40:01 запуск health_check.py
 10.12 09:40:01 запуск post_schedule.py
 10.12 09:41:01 запуск live_watcher.py
+10.12 09:42:00 запуск live_watcher.py
+10.12 09:42:00 запуск post_schedule.py
