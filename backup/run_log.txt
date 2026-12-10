@@ -52446,3 +52446,5 @@
 10.12 12:10:00 запуск post_standings.py
 10.12 12:10:00 запуск post_schedule.py
 10.12 12:11:00 запуск live_watcher.py
+10.12 12:12:00 запуск live_watcher.py
+10.12 12:12:00 запуск post_schedule.py
