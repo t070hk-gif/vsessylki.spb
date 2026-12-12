@@ -55574,3 +55574,4 @@
 12.12 14:50:00 запуск health_check.py
 12.12 14:50:00 запуск post_schedule.py
 12.12 14:50:00 запуск post_standings.py
+12.12 14:51:01 запуск live_watcher.py
