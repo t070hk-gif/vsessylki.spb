@@ -57949,3 +57949,4 @@
 15.12 00:00:00 запуск live_watcher.py
 15.12 00:00:00 запуск post_standings.py
 15.12 00:00:00 запуск post_schedule.py
+15.12 00:01:00 запуск live_watcher.py
