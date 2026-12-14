@@ -57812,3 +57812,5 @@
 14.12 17:30:00 запуск post_schedule.py
 14.12 17:30:00 запуск post_standings.py
 14.12 17:31:00 запуск live_watcher.py
+14.12 17:32:00 запуск live_watcher.py
+14.12 17:32:00 запуск post_schedule.py
