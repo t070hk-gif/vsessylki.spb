@@ -59502,3 +59502,5 @@
 16.12 02:40:00 запуск post_standings.py
 16.12 02:40:00 запуск live_watcher.py
 16.12 02:55:00 пропуск live_watcher.py: синхронизация 893 с назад
+16.12 02:56:01 запуск post_schedule.py
+16.12 02:56:01 запуск live_watcher.py
