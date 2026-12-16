@@ -60326,3 +60326,7 @@
 16.12 14:38:00 запуск post_schedule.py
 16.12 14:38:00 запуск live_watcher.py
 16.12 14:39:01 запуск live_watcher.py
+16.12 14:40:00 запуск health_check.py
+16.12 14:40:00 запуск post_standings.py
+16.12 14:40:00 запуск live_watcher.py
+16.12 14:40:00 запуск post_schedule.py
