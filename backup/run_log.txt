@@ -60850,3 +60850,4 @@
 16.12 20:50:00 запуск post_standings.py
 16.12 20:50:00 запуск post_schedule.py
 16.12 20:50:00 запуск health_check.py
+16.12 20:51:00 запуск live_watcher.py
