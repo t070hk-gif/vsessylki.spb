@@ -60109,3 +60109,4 @@
 16.12 12:30:01 запуск health_check.py
 16.12 12:30:01 запуск live_watcher.py
 16.12 12:30:01 запуск post_schedule.py
+16.12 12:31:00 запуск live_watcher.py
