@@ -60160,3 +60160,4 @@
 16.12 13:00:01 запуск post_schedule.py
 16.12 13:00:01 запуск post_standings.py
 16.12 13:00:01 запуск live_watcher.py
+16.12 13:01:00 запуск live_watcher.py
