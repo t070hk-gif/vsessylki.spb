@@ -61712,3 +61712,5 @@
 17.12 17:50:00 запуск live_watcher.py
 17.12 17:50:00 запуск post_standings.py
 17.12 17:51:00 запуск live_watcher.py
+17.12 17:52:01 запуск live_watcher.py
+17.12 17:52:01 запуск post_schedule.py
