@@ -61644,3 +61644,5 @@
 17.12 17:10:00 запуск health_check.py
 17.12 17:10:00 запуск post_standings.py
 17.12 17:11:00 запуск live_watcher.py
+17.12 17:12:00 запуск live_watcher.py
+17.12 17:12:00 запуск post_schedule.py
