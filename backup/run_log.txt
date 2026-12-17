@@ -61933,3 +61933,5 @@
 17.12 20:00:00 запуск live_watcher.py
 17.12 20:00:00 запуск health_check.py
 17.12 20:01:00 запуск live_watcher.py
+17.12 20:02:01 запуск live_watcher.py
+17.12 20:02:01 запуск post_schedule.py
