@@ -61278,3 +61278,4 @@
 17.12 13:35:01 запуск live_watcher.py
 17.12 13:36:00 запуск live_watcher.py
 17.12 13:36:00 запуск post_schedule.py
+17.12 13:37:00 запуск live_watcher.py
