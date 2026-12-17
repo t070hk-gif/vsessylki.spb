@@ -61473,3 +61473,6 @@
 17.12 15:30:00 запуск health_check.py
 17.12 15:30:00 запуск live_watcher.py
 17.12 15:30:00 запуск post_standings.py
+17.12 15:31:00 запуск live_watcher.py
+17.12 15:32:00 запуск post_schedule.py
+17.12 15:32:00 запуск live_watcher.py
