@@ -63048,3 +63048,6 @@
 18.12 17:51:01 запуск live_watcher.py
 18.12 17:52:00 запуск live_watcher.py
 18.12 17:52:00 запуск post_schedule.py
+18.12 17:53:00 запуск live_watcher.py
+18.12 17:54:00 запуск live_watcher.py
+18.12 17:54:00 запуск post_schedule.py
