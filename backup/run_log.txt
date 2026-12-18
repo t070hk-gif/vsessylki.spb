@@ -62892,3 +62892,4 @@
 18.12 16:20:01 запуск post_standings.py
 18.12 16:20:01 запуск health_check.py
 18.12 16:20:01 запуск live_watcher.py
+18.12 16:21:00 запуск live_watcher.py
