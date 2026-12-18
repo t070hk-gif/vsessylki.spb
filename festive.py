@@ -744,8 +744,8 @@ def _header_frame_bbox(img):
         arr = np.asarray(rgb)
         diff = np.abs(arr.astype("int16") - np.array([56, 64, 83], dtype="int16")).sum(axis=2)
         stroke = diff < 30
-        # полный баннер: рамка в шапке (~0.42h); файл только шапки (~260px) — до низа.
-        y_lim = (h - 1) if h < 400 else min(h, max(80, int(h * 0.42)))
+        # Размер шапки зависит от ширины, высота списка матчей произвольна.
+        y_lim = min(h, int(w * .29))
         # верхняя длинная горизонталь
         top = None
         x0 = x1 = None
@@ -758,15 +758,23 @@ def _header_frame_bbox(img):
                 break
         if top is None:
             return None
-        bot = None
-        for y in range(min(h - 1, y_lim), top + 80, -1):
-            xs = np.where(stroke[y, max(0, x0 - 12):min(w, x1 + 12)])[0]
-            if xs.size > (x1 - x0) * 0.5:
-                bot = y
+        # Первое замыкание контура под годом. Не захватывать строки матчей.
+        bottom = None
+        for y in range(top + max(20, int(.08*w)), y_lim):
+            if stroke[y, x0:x1].mean() > .85:
+                bottom = y
                 break
-        if bot is None:
+        if bottom is None:
             return None
-        return (max(0, x0 - 2), top, min(w - 1, x1 + 2), bot)
+        # Углы скруглены: боковые границы измеряем на прямых участках.
+        sides = stroke[top + (bottom-top)//4:bottom - (bottom-top)//4, :xmax]
+        cols = np.flatnonzero(sides.mean(axis=0) > .85)
+        pad = max(6, int(w*.035))
+        left = cols[(cols <= x0) & (cols >= x0-pad)]
+        right = cols[(cols >= x1) & (cols <= x1+pad)]
+        if not left.size or not right.size:
+            return None
+        return (int(left[0]), top, int(right[-1]), bottom)
     except Exception:
         pass
     # PIL-запасной путь
