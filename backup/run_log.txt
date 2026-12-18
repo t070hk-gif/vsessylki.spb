@@ -63290,3 +63290,4 @@
 18.12 22:30:00 запуск live_watcher.py
 18.12 22:30:00 запуск post_standings.py
 18.12 22:30:00 запуск post_schedule.py
+18.12 22:31:00 запуск live_watcher.py
