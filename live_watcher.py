@@ -19,11 +19,7 @@
    (используя матчи из снимка, не требуя нового похода на fhspb.ru) и
    редактируем существующее сообщение в Telegram.
 
-ВАЖНО: этот скрипт НЕ публикует новые посты и не трогает счёт/данные
-матчей, что уже закончились или ещё не начались — этим занимается
-основной post_schedule.py на своём обычном 2-минутном цикле. Единственная
-задача live_watcher.py — как можно быстрее показывать НОВЫЕ голы у уже
-идущих матчей.
+Перед проверкой счёта публикует пропущенные анонсы из свежего снимка.
 """
 
 import argparse
@@ -75,13 +71,17 @@ def load_live_snapshot() -> dict:
 
 
 def run_once(dry_run: bool) -> None:
-    if spb_fhr_client is None:
-        print("[WARN] spb_fhr_client недоступен — нечего обновлять")
-        return
-
     snapshot = load_live_snapshot()
     if not snapshot:
         print("[INFO] Снимок пуст (post_schedule.py ещё не сохранил его) — пропускаем")
+        return
+
+    try:
+        sched.publish_missing(snapshot, dry_run)
+    except Exception as err:
+        print(f"[ERROR] Резервная публикация: {type(err).__name__}")
+    if spb_fhr_client is None:
+        print("[WARN] spb_fhr_client недоступен — нечего обновлять")
         return
 
     state = sched.load_state()
@@ -162,7 +162,7 @@ def run_once(dry_run: bool) -> None:
                 else:
                     sched.edit_caption(existing["message_id"], caption, topic_id=entry.get("topic_id"))
                 existing["caption"] = caption
-                sched.save_state(state)
+                sched.save_day(state_key, existing)
                 updated_count += 1
             except Exception as e:
                 print(f"[ERROR] Не удалось обновить {state_key}: {e}")

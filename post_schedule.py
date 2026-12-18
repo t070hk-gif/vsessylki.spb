@@ -1107,8 +1107,129 @@ def load_state() -> dict:
     return {}
 
 
-def save_state(state: dict) -> None:
-    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+from contextlib import contextmanager
+import fcntl
+from zoneinfo import ZoneInfo
+
+
+@contextmanager
+def _posting_lock():
+    with STATE_FILE.with_suffix(".guard").open("a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        yield
+
+
+def _atomic_json(path, data):
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def save_day(key, record):
+    # A slow schedule run must never overwrite new posts saved by the watcher.
+    with _posting_lock():
+        latest = load_state()
+        latest[key] = record
+        _atomic_json(STATE_FILE, latest)
+
+
+def _publish_once(key, topic, picture, caption, fp, banner, title):
+    import hashlib
+    pending = STATE_FILE.with_name(".sending-" + hashlib.sha256(key.encode()).hexdigest())
+    with _posting_lock():
+        latest = load_state()
+        if key in latest:
+            return False
+        if pending.exists():
+            print(f"[WARN] Проверьте отправку {key} в Telegram: {pending.name}")
+            return False
+        pending.write_text(key, encoding="utf-8")
+        try:
+            mid = send_photo(topic, picture, caption)
+        except requests.exceptions.ConnectionError as err:
+            # DNS / connection establishment failures happen before the request.
+            from urllib3.exceptions import NewConnectionError
+            cause = getattr(err.args[0], "reason", None) if err.args else None
+            if isinstance(err, requests.exceptions.ConnectTimeout) or isinstance(cause, NewConnectionError):
+                pending.unlink()
+            raise
+        except FileNotFoundError:
+            pending.unlink()
+            raise
+        except RuntimeError as err:
+            # Telegram explicitly rejected the request. A read timeout is ambiguous.
+            if str(err).startswith("Telegram sendPhoto error:"):
+                pending.unlink()
+            raise
+        if not mid:
+            raise RuntimeError("Telegram не вернул message_id")
+        pending.write_text(f"{key} {mid}", encoding="utf-8")
+        latest[key] = dict(message_id=mid, caption=caption, image_fp=fp,
+                           style=BANNER_STYLE, banner=str(banner), title=title)
+        _atomic_json(STATE_FILE, latest)
+        pending.unlink()
+        return True
+
+
+def _recent_snapshot(entry, stamp, now):
+    return 0 <= now.timestamp() - entry.get("_saved_at", stamp) <= 36 * 3600
+
+
+def _cached_banner(key):
+    tid = key.split("_", 1)[0]
+    for age, group, code in CHAMPIONSHIP_CONFIG:
+        if str(code) == tid:
+            return age, get_banner_path(age, group, "ПЕРВЕНСТВО"), _results_title(age, group, "ПЕРВЕНСТВО")
+    for age, code in CUP_CONFIG.items():
+        if str(code) == tid:
+            return age, get_banner_path(age, None, "КУБОК"), _results_title(age, None, "КУБОК")
+    for cfg in JUNIOR_TOURNAMENTS:
+        if cfg["key"] == tid:
+            return cfg["age"], BANNERS_DIR / cfg["banner"], f"{cfg['name']} {cfg['age']} г.р."
+    raise ValueError("Неизвестный турнир")
+
+
+def publish_missing(snapshot, dry_run, now=None):
+    now = now or datetime.now(ZoneInfo("Europe/Moscow"))
+    stamp = LIVE_SNAPSHOT_FILE.stat().st_mtime
+    known = load_state()
+    video = None
+    for key, entry in snapshot.items():
+        if key in known:
+            continue
+        try:
+            label = entry["date_label"]
+            delta = (parse_match_date(label) - now.date()).days
+            if delta not in (0, 1) or not key.endswith("_" + label):
+                continue
+            if delta == 1:
+                import announce_hooks
+                if announce_hooks.should_defer_new_post(label, now - timedelta(minutes=10)):
+                    continue
+            if not _recent_snapshot(entry, stamp, now):
+                continue
+            games = entry["matches"]
+            if not games or any(m["date"] != label or not m["team1"] or not m["team2"]
+                                or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", m.get("time") or "")
+                                or m["time"] == "00:00" for m in games):
+                continue
+            if delta == 0 and min(m["time"] for m in games) <= now.strftime("%H:%M"):
+                continue
+            age, banner, title = _cached_banner(key)
+            topic = TOPIC_IDS[age]
+            if topic != entry["topic_id"] or not banner.is_file():
+                raise ValueError("Проверьте тему и баннер")
+            if video is None:
+                video = load_video_index()
+            caption = format_caption(label, games, video, entry["spb_lookup"],
+                                     domain=entry["domain"], age=entry["age"])
+            if dry_run:
+                print(f"[РЕЗЕРВ] {key}: {len(games)} игр, без отправки")
+            elif _publish_once(key, topic, banner, caption, None, banner, title):
+                print(f"[РЕЗЕРВ] Опубликован {key}: {len(games)} игр")
+                time.sleep(3)
+        except Exception as err:
+            print(f"[ERROR] Резерв {key}: {type(err).__name__}")
 
 
 # ------------------- ЗАЩИТА ОТ ПЕРЕКРЫВАЮЩИХСЯ ПРОГОНОВ -------------------
@@ -1780,7 +1901,7 @@ def _update_day_post(existing, state, state_key, topic_id, banner_path, caption,
     else:
         edit_caption(existing["message_id"], caption, topic_id=topic_id)
     existing["caption"] = caption
-    save_state(state)
+    save_day(state_key, existing)
     time.sleep(1)
 
 
@@ -1992,6 +2113,9 @@ def process_tournament(age: str, group: str, tournament_type: str, tournament_id
             banner_path = base_banner_path if _FESTIVE_DAY else festive.season_banner(base_banner_path, date_label)
         except Exception:
             _FESTIVE_DAY, banner_path = False, base_banner_path
+        if _from_spb and any(not m.get("time") or m["time"] == "00:00" for m in day_matches):
+            print(f"[WARN] {state_key}: запасной источник не указал время")
+            continue
         if _from_spb and state_key in state:
             continue    # запасной источник: опубликованные посты не трогаем, ждём fhspb.ru
 
@@ -2030,15 +2154,10 @@ def process_tournament(age: str, group: str, tournament_type: str, tournament_id
             if not dry_run:
                 img, img_fp = _day_image(state_key, banner_path, day_matches, spb_lookup,
                                              _results_title(age, group, tournament_type), None)
-                message_id = send_photo(topic_id, img or banner_path, caption)
-                state[state_key] = {
-                    "message_id": message_id,
-                    "caption": caption,
-                    "image_fp": img_fp,
-                    "style": BANNER_STYLE,
-                }
-                save_state(state)
-                time.sleep(1)  # вежливая пауза между запросами к Telegram
+                if _publish_once(state_key, topic_id, img or banner_path, caption, img_fp,
+                                 banner_path, _results_title(age, group, tournament_type)):
+                    time.sleep(1)
+                state.update(load_state())
             else:
                 print("  (dry-run — не отправлено)")
         else:
@@ -2143,11 +2262,10 @@ def _process_junior(cfg, state, dry_run, session, official_keys, spb_details_cac
             print(caption)
             if not dry_run:
                 img, img_fp = _day_image(state_key, banner, day_matches, spb_lookup, f"{name} {age} г.р.", None)
-                message_id = send_photo(topic_id, img or banner, caption)
-                state[state_key] = {"message_id": message_id, "caption": caption, "image_fp": img_fp,
-                                    "style": globals().get("BANNER_STYLE", "")}
-                save_state(state)
-                time.sleep(1)
+                if _publish_once(state_key, topic_id, img or banner, caption, img_fp,
+                                 banner, f"{name} {age} г.р."):
+                    time.sleep(1)
+                state.update(load_state())
             else:
                 print("  (dry-run — не отправлено)")
         else:
@@ -2264,9 +2382,22 @@ def _run(args) -> None:
     save_spb_details_cache(spb_details_cache)
     print(f"Кэш деталей spb.fhr.ru: {len(spb_details_cache)} завершённых матчей")
 
-    LIVE_SNAPSHOT_FILE.write_text(
-        json.dumps(live_cache, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    # Keep upcoming games when an entire tournament could not be fetched.
+    now = datetime.now(ZoneInfo("Europe/Moscow"))
+    if LIVE_SNAPSHOT_FILE.exists():
+        stamp = LIVE_SNAPSHOT_FILE.stat().st_mtime
+        try:
+            previous = json.loads(LIVE_SNAPSHOT_FILE.read_text(encoding="utf-8"))
+            fetched = {k.split("_", 1)[0] for k in live_cache}
+            for k, entry in previous.items():
+                if k.split("_", 1)[0] in fetched:
+                    continue
+                if (parse_match_date(entry["date_label"]) - now.date()).days in (0, 1) and _recent_snapshot(entry, stamp, now):
+                    entry.setdefault("_saved_at", stamp)
+                    live_cache[k] = entry
+        except (ValueError, KeyError, TypeError):
+            print("[WARN] Ошибка чтения предыдущего снимка")
+    _atomic_json(LIVE_SNAPSHOT_FILE, live_cache)
     print(f"Снимок для live_watcher.py сохранён: {len(live_cache)} постов дня")
 
     print("\nГотово.")
