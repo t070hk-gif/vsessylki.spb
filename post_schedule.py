@@ -1189,6 +1189,23 @@ def _cached_banner(key):
     raise ValueError("Неизвестный турнир")
 
 
+def _publish_cached_day(key, entry, topic, banner, title, caption):
+    """Use the same seasonal header, animation and analytics as the main run."""
+    global _FESTIVE_DAY
+    previous = _FESTIVE_DAY
+    try:
+        try:
+            from announce_hooks import festive_header
+            banner, _FESTIVE_DAY = festive_header(banner, entry["date_label"])
+        except Exception as err:
+            print(f"[WARN] Оформление {key}: {type(err).__name__}")
+            _FESTIVE_DAY = False
+        image, fp = _day_image(key, banner, entry["matches"], entry["spb_lookup"], title, None)
+        return _publish_once(key, topic, image or banner, caption, fp, banner, title)
+    finally:
+        _FESTIVE_DAY = previous
+
+
 def publish_missing(snapshot, dry_run, now=None):
     now = now or datetime.now(ZoneInfo("Europe/Moscow"))
     stamp = LIVE_SNAPSHOT_FILE.stat().st_mtime
@@ -1225,7 +1242,7 @@ def publish_missing(snapshot, dry_run, now=None):
                                      domain=entry["domain"], age=entry["age"])
             if dry_run:
                 print(f"[РЕЗЕРВ] {key}: {len(games)} игр, без отправки")
-            elif _publish_once(key, topic, banner, caption, None, banner, title):
+            elif _publish_cached_day(key, entry, topic, banner, title, caption):
                 print(f"[РЕЗЕРВ] Опубликован {key}: {len(games)} игр")
                 time.sleep(3)
         except Exception as err:
@@ -1850,9 +1867,17 @@ _edit_media_still = edit_media
 def send_photo(topic_id, banner_path, caption):
     if _FESTIVE_DAY:
         try:
-            return _send_animation(topic_id, _festive_mp4(banner_path), caption)
+            mp4 = _festive_mp4(banner_path)
         except Exception as e:
             print(f"[WARN] Праздничный ролик не собрался ({e}) — отправляю картинку")
+        else:
+            # Never send a second post on an ambiguous upload timeout.
+            try:
+                return _send_animation(topic_id, mp4, caption)
+            except RuntimeError as err:
+                if not str(err).startswith("Telegram sendAnimation error:"):
+                    raise
+                print("[WARN] Telegram отклонил анимацию, отправляю картинку")
     return _send_photo_still(topic_id, banner_path, caption)
 
 
