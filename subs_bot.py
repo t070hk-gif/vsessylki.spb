@@ -11,7 +11,7 @@ import html
 
 import subs_core as core
 
-COMMANDS = ("/start", "/stop", "/my", "/subs", "/help", "/menu")
+COMMANDS = ("/start", "/stop", "/my", "/subs", "/help", "/menu", "/stats")
 INTRO = ("👋 Привет! Я бот группы ВСЕССЫЛКИ.СПБ — детский хоккей Санкт-Петербурга 🏒\n\n"
          "Выберите год рождения и свои команды, и я буду присылать:\n"
          "📅 расписание игр — вечером накануне или утром в день матча\n"
@@ -86,6 +86,9 @@ class SubsBot:
         chat_id = msg["chat"]["id"]
         text = (msg.get("text") or "").strip()
         cmd = text.split()[0].split("@")[0].lower() if text else ""
+        if cmd == "/stats" and msg["chat"].get("type") == "private":
+            import annual_cards
+            return annual_cards.handle(self, chat_id)
         if cmd == "/stop":
             self.store.mutate_chat(chat_id, lambda c: (c.update(subs={}, on=False), c.pop("draft", None)))
             return self._send(chat_id, "🔕 Все подписки удалены. Вернуться — /start", None)
@@ -113,6 +116,7 @@ class SubsBot:
         ages = sorted(subs)
         for i in range(0, len(ages), 2):
             rows.append([_btn(f"✏️ {a} г.р.", f"s:y:{a}") for a in ages[i:i + 2]])
+        rows.insert(0, [_btn("🏒 Личная статистика и итоги года", "s:stat")])
         rows.append([_btn("➕ Добавить возраст", "s:years")])
         rows.append([_btn("⏰ Время уведомлений", "s:when")])
         kick_l = "🔔 Старт матча: вкл" if core.chat_kickoff(c) else "🔕 Старт матча: выкл"
@@ -129,7 +133,9 @@ class SubsBot:
             if len(row) == 3:
                 rows.append(row)
                 row = []
-        rows.append(row)
+        if row:
+            rows.append(row)
+        rows.append([_btn("🏒 Личная статистика и итоги года", "s:stat")])
         if subs:
             rows.append([_btn("‹ Мои подписки", "s:home")])
         return text, _kb(rows)
@@ -208,6 +214,14 @@ class SubsBot:
             return self._answer(cq, None)
         parts = data.split(":")
         op = parts[1] if len(parts) > 1 else ""
+        if op == "stat":
+            if chat.get("type") != "private" or (cq.get("from") or {}).get("id") != chat_id:
+                return self._answer(cq, None)
+            if not _is_member(self, chat_id):
+                self._answer(cq, None)
+                return self._edit(chat_id, mid, *_join_screen())
+            import annual_cards
+            return annual_cards.handle(self, chat_id, cq)
         arg = parts[2] if len(parts) > 2 else ""
         result = {}
 
@@ -374,7 +388,7 @@ def _handle_join(self, u):
     chat = msg.get("chat") or {}
     text = (msg.get("text") or "").strip()
     cmd = text.split()[0].split("@")[0].lower() if text else ""
-    if (cmd in ("/start", "/menu") and chat.get("id") is not None
+    if (cmd in ("/start", "/menu", "/stats") and chat.get("id") is not None
             and chat.get("type") in (None, "private") and not _is_member(self, chat["id"])):
         self.store.mutate_chat(chat["id"], lambda c: c.update(on=True))
         t, kb = _join_screen()
@@ -454,6 +468,8 @@ def _handle_logo(self, u):
     chat = msg.get("chat") or {}
     text = (msg.get("text") or "").strip()
     cmd = text.split()[0].split("@")[0].lower() if text else ""
+    if cmd == "/start" and text.split()[1:] == ["stats"] and chat.get("type") == "private":
+        return _handle_before_logo(self, dict(u, message=dict(msg, text="/stats")))
     if (cmd in ("/start", "/menu") and chat.get("id") is not None
             and chat.get("type") in (None, "private") and not self.store.chat(chat["id"]).get("subs")):
         _send_logo(self, chat["id"])

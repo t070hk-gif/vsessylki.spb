@@ -1,0 +1,441 @@
+"""Private 2026 cards. Local index, separate from subscription settings."""
+import hashlib
+import html
+import io
+import json
+import os
+import re
+import threading
+import time
+from collections import Counter, defaultdict
+from datetime import datetime
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+INDEX = BASE / 'annual_2026.json'
+YEAR = 2026
+PAGE = 10
+_guard = threading.Lock()
+_busy = set()
+_cached = None
+_stamp = None
+
+
+def key(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def store(path, obj):
+    tmp = path.with_suffix(f'.{os.getpid()}.{threading.get_ident()}.tmp')
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, separators=(',', ':')), encoding='utf8')
+    tmp.replace(path)
+
+
+def extra(source):
+    """Use only consecutive goalie intervals, including empty net and substitutions."""
+    import spb_protocol
+    events = spb_protocol.parse_events(source)
+    result = {}
+    for side, field in [('1','left'),('2','right')]:
+        timeline = [(round(e['minute']*60), e[field]['name']) for e in events
+                    if e['minute'] is not None and e[field] and
+                    (e['kind']=='keepers' or e['label'].lower().startswith('вратар'))]
+        timeline.reverse()
+        if not timeline or timeline[0][0] != 0 or timeline[-1][0] < 1800:
+            continue
+        if not any(timeline[-1][0] == n*60 for n in (30,36,40,45,48,50,54,60,65)):
+            continue
+        if any(b<a for (a,_),(b,_) in zip(timeline,timeline[1:])):
+            continue
+        minutes = Counter()
+        for (start,name),(end,_) in zip(timeline,timeline[1:]):
+            minutes[name] += end-start
+        result[side] = dict(minutes)
+    tables = [t for t in re.findall(r'<table\b.*?</table>',source,re.S) if 'cell player' in t]
+    rosters = {}
+    if len(tables)==2:
+        for i,table in enumerate(tables,1):
+            # Skaters only. A backup goalie on the roster may not have played.
+            section = re.split('защитники|нападающие',table,1,flags=re.I)
+            if len(section)>1:
+                rosters[str(i)]=re.findall(r'class="text">([^<>]+)</span>',section[1])
+    return dict(seconds=result, roster=rosters)
+
+
+def build(stats, tours, games, end, target=INDEX):
+    import year_stats as ys
+    data = dict(period=end.strftime('%d.%m.%Y'), ages={})
+    for age, rows in games.items():
+        teams={}
+        seen=set()
+        totals=Counter()
+        months=defaultdict(Counter)
+        highlights=[]
+        for x in sorted(rows,key=lambda a:(str(a['date']),a['time'])):
+            info=x['info']
+            gid=str(x.get('gid') or info['gid'])
+            if gid in seen:
+                continue
+            seen.add(gid)
+            dt=str(x['date'])[:10]
+            names=[' '.join(ys._team(x['team'+s]).split()) for s in ('1','2')]
+            if not all(names) or names[0]==names[1]:
+                continue
+            a,b=x['a'],x['b']
+            pb=x['suffix']=='ПБ'
+            goals=a+b-int(pb)
+            totals.update(dict(games=1,goals=goals,pim=info.get('pim',0),ot=int(x['suffix']=='ОТ'),
+                               so=int(pb),dry=int(min(a,b)==0 and not pb),close=int(abs(a-b)==1)))
+            months[dt[5:7]].update(dict(games=1,goals=goals))
+            highlights.append([abs(a-b),goals,dt,' — '.join(names),f"{a}:{b} {x['suffix']}".strip()])
+            for idx,(u,v) in enumerate(((a,b),(b,a))):
+                s=str(idx+1)
+                name=names[idx]
+                team=teams.setdefault(key(name),dict(name=name,players={},games=0,w=0,run=0,best=0,dry=0))
+                team['games']+=1
+                team['w']+=int(u>v)
+                team['run']=team['run']+1 if u>v else 0
+                team['best']=max(team['best'],team['run'])
+                team['dry']+=int(v==0 and not pb)
+                def person(raw,role):
+                    n=' '.join(raw.split())
+                    if not n or n.lower().startswith(('пустые ворота','пустые ворот','пустые','ворота пуст')):
+                        return None
+                    return team['players'].setdefault(key(role+n.casefold()),dict(name=n,role=role,rows=[]))
+                keep=[n for n,_ in info.get('keepers',{}).get(s,[]) if n and 'пуст' not in n.lower()]
+                for n in set(keep):
+                    player=person(n,'g')
+                    if player is None:continue
+                    secs=info.get('seconds',{}).get(s,{}).get(n)
+                    if secs==0:continue
+                    clean=v==0 and not pb
+                    player['rows'].append([dt,names[1-idx],f'{u}:{v}',gid,s,secs,
+                                           int(clean and len(keep)==1),int(clean and len(keep)>1)])
+                counts=defaultdict(lambda:[0,0])
+                for kind,stat in enumerate(['scorers','assists']):
+                    for n,t in info.get(stat,[]):
+                        if not t:continue
+                        if ' '.join(ys._team(t).split())==name:
+                            counts[n][kind]+=1
+                for n in info.get('roster',{}).get(s,[]):
+                    if len(n.split())>=2 and not any(ch.isdigit() for ch in n):person(n,'p')
+                for n,(goals_n,passes) in counts.items():
+                    player=person(n,'p')
+                    if player:player['rows'].append([dt,names[1-idx],goals_n,passes])
+        if not teams:continue
+        best=max(highlights)
+        close=max((v for v in highlights if v[0]==1),default=None)
+        data['ages'][age]=dict(teams=teams,total=totals,months=months,best=best,close=close,tour=tours[age])
+    if not data['ages']:raise ValueError('нет данных')
+    if target.exists():
+        prev=json.loads(target.read_text())
+        if datetime.strptime(prev['period'],'%d.%m.%Y').date()>end.date():return
+        for age,old in prev['ages'].items():
+            if age not in data['ages'] or data['ages'][age]['total']['games'] < old['total']['games']:
+                raise ValueError('неполный календарь '+age)
+    store(target,data)
+    return data
+
+
+def load():
+    global _cached,_stamp
+    stamp=INDEX.stat().st_mtime_ns
+    if stamp!=_stamp:
+        _cached=json.loads(INDEX.read_text(encoding='utf8'))
+        _stamp=stamp
+    return _cached
+
+
+def goalie_seconds(rows,name):
+    # Historic cache has no intervals. Fetch missing public protocols once, on demand.
+    import requests
+    cache=BASE/'annual_times'
+    cache.mkdir(exist_ok=True)
+    total=known=0
+    deadline=time.monotonic()+22
+    with requests.Session() as session:
+        for dt,opp,score,gid,side,secs,*_ in rows:
+            if secs is None and gid.isdigit():
+                f=cache/(gid+'.json')
+                try:
+                    if not f.exists() and time.monotonic()<deadline:
+                        r=session.get('https://spb.fhr.ru/games/'+gid+'/',timeout=(3,5))
+                        r.raise_for_status()
+                        times=extra(r.text)['seconds']
+                        if times:store(f,times)
+                        time.sleep(.28)
+                    if f.exists():secs=json.loads(f.read_text()).get(side,{}).get(name)
+                except (requests.RequestException,ValueError,OSError):pass
+            if secs is not None:
+                total+=secs
+                known+=1
+    return (f'{total//60:,}:{total%60:02}'.replace(',',' ') if known==len(rows) else '—')
+
+
+def display(n):
+    parts=n.split()
+    return ' '.join(parts[1:]+parts[:1])
+
+
+def short(d):
+    return d[8:10]+'.'+d[5:7]
+
+
+def render(data,age,team=None,player=None,page=1):
+    import year_stats as ys
+    from PIL import Image,ImageDraw,ImageFont
+    import results_banner as rb
+    db=data['ages'][age]
+    teams=list(db['teams'].values())
+    q=db['total']
+    head=ys.festive_header(age,db['tour']).resize((2400,562),Image.Resampling.LANCZOS)
+    im=d=None
+    D=2;W=1200;H=1500
+    bg='#080e1b';pnl='#121e32';line='#2b3c55';mut='#abbed7';gold='#ffca42';blue='#57d6ff';white='#f6f9ff';green='#55e5b3';red='#ff5481'
+    def box(x,y,w,h,fill=pnl,border=None,r=22):
+     d.rounded_rectangle(tuple(int(i*D) for i in [x,y,x+w,y+h]),r*D,fill=fill,outline=border,width=2*D)
+    def txt(x,y,s,size=34,color=white,anc='lm',bold=True,mx=1120):
+     s=str(s)
+     while True:
+      f=ImageFont.truetype(str(BASE/'fonts'/('PT_Sans-Web-'+('Bold' if bold else 'Regular')+'.ttf')),int(size*D))
+      if f.getlength(s)<=mx*D:break
+      size-=1
+     d.text((x*D,y*D),s,font=f,anchor=anc,fill=color)
+    def led(x,y,n,cell=15,col=gold):
+     s=str(n);rb._led(d,s,(x-rb._led_width(s,cell)/2)*D,(y-cell*3.5)*D,cell*D,col)
+    def start(i,title,eyebrow='ИТОГИ 2026'):
+     nonlocal im,d
+     im=Image.new('RGB',(W*D,H*D),bg);d=ImageDraw.Draw(im);im.paste(head)
+     txt(54,338,eyebrow,30,gold);txt(1146,338,'01.01.2026  —  '+data['period'],28,mut,'rm')
+     txt(52,418,title,72,mx=1090 if i else 900)
+     box(52,1410,1096,2,line,r=0)
+     txt(54,1455,'ВСЕССЫЛКИ.СПБ',29);txt(600,1455,'ПРЕДВАРИТЕЛЬНО    /    spb.fhr.ru',23,mut,'mm')
+     txt(1146,1455,f'0{i}   /   05' if i else ('ВРАТАРЬ' if player['role']=='g' else 'ИГРОК'),30,gold,'rm')
+    def draw_logo(n,x,y,size):
+        import post_standings as st
+        import hashlib
+        local=st.LOCAL_LOGO_OVERRIDES.get(n)
+        url=st._load_logo_map().get(st._logo_key(n+' '+age[-2:]))
+        path=st.LOCAL_LOGOS_DIR/local if local else BASE/'logo_cache'/(hashlib.md5((url or '').encode()).hexdigest()+'.img')
+        if not path.is_file():return
+        z=Image.open(path).convert('RGBA')
+        z.thumbnail((size*D,size*D),Image.Resampling.LANCZOS)
+        rad=size*.55
+        d.ellipse([(x-rad)*D,(y-rad)*D,(x+rad)*D,(y+rad)*D],fill='#ecf4ff')
+        im.paste(z,(int(x*D-z.width/2),int(y*D-z.height/2)),z)
+    def tiles(items,top,step):
+        for j,(num,label) in enumerate(items):
+            x=52+(j%3)*370
+            y=top+j//3*step
+            box(x,y,356,step-14)
+            txt(x+178,y+step*.34,num,64,gold if j<3 else blue,'mm',mx=320)
+            txt(x+178,y+step*.72,label,31,white,'mm',mx=328)
+    def strip(i,name,num,sub='',rank=None):
+        y=512+i*169
+        box(52,y,1096,150,pnl,line)
+        if rank is not None:txt(116,y+75,rank,42,gold,'mm')
+        x=185 if rank is not None else 90
+        txt(x,y+53,name,43,mx=665)
+        txt(x,y+107,sub,30,mut,mx=740)
+        txt(1101,y+75,num,51,gold,'rm',mx=245)
+    if player:
+        goalie=player['role']=='g'
+        start(0,display(player['name']),'КАРТОЧКА ВРАТАРЯ' if goalie else 'КАРТОЧКА ИГРОКА')
+        txt(55,498,team['name']+'   /   '+age+' г.р.',34,mut,mx=900)
+        try:draw_logo(team['name'],1040,458,119)
+        except (OSError,ValueError,ImportError,AttributeError):pass
+        rows=player['rows']
+        if goalie:
+            solo=[r for r in rows if r[6]]
+            shared=sum(r[7] for r in rows)
+            tiles([(len(solo),'Матчи на ноль'),(len(rows),'Матчи в протоколах'),(shared,'Общие сухие матчи'),
+                   (goalie_seconds(rows,player['name']),'Время, мин:сек'),('—','Броски в створ'),('—','Отражено, %')],548,156)
+            txt(54,894,'Матчи на ноль' if solo else 'Последние матчи',41)
+            txt(1140,894,'СОПЕРНИК   /   СЧЁТ КОМАНДЫ',26,mut,'rm')
+            for j,r in enumerate((solo or rows)[-5:]):
+                y=934+j*69
+                box(52,y,61+1035,60)
+                txt(85,y+30,short(r[0]),32,blue)
+                txt(243,y+30,r[1],34,mx=705)
+                txt(1105,y+30,r[2],38,gold,'rm')
+            txt(54,1305,'Совместные сухие матчи учитываются отдельно.',30,green)
+            txt(54,1361,'Время по заменам. Прочерк означает, что подтверждённых данных нет.',30,mut)
+        else:
+            goals=sum(r[2] for r in rows)
+            passes=sum(r[3] for r in rows)
+            box(52,555,1096,253,'#112540',line)
+            led(249,653,goals+passes,15)
+            txt(249,755,'Очки',36,white,'mm')
+            for x,v,l in [(615,goals,'Голы'),(960,passes,'Передачи')]:
+                txt(x,650,v,87,white,'mm')
+                txt(x,755,l,36,blue,'mm')
+            for x,n,l in [(52,len(rows),'Игры с очками'),(609,sum(r[2]+r[3]>=2 for r in rows),'Игры с 2+ очками')]:
+                box(x,835,539,145)
+                txt(x+29,907,n,67,gold)
+                txt(x+505,907,l,33,white,'rm')
+            txt(54,1040,'Лучшие матчи по очкам' if rows else 'Нет записей о голах или передачах',43)
+            for i,(dt,opp,a,b) in enumerate(sorted(rows,key=lambda r:-(r[2]+r[3]))[:2]):
+                y=1098+i*107
+                box(52,y,1096,94)
+                txt(82,y+47,short(dt),34,blue)
+                txt(234,y+47,opp,34,mx=550)
+                txt(1110,y+47,f'{a} + {b}   /   {a+b} очк.',36,white,'rm')
+            txt(54,1356,'По доступным протоколам этой команды. Голы + передачи = очки.',29,mut)
+    elif page==1:
+        start(1,'Год в цифрах')
+        box(52,493,1096,320,'#10233b','#355172')
+        led(351,630,q['goals'],19)
+        txt(351,752,'Заброшено шайб',37,white,'mm')
+        box(667,550,2,208,line,r=0)
+        txt(904,609,("%.2f"%(q['goals']/q['games'])).replace('.',','),102,blue,'mm')
+        txt(904,708,'Шайб за матч',36,white,'mm')
+        tiles([(q['games'],'Матчи'),(len(teams),'Команды'),(q['dry'],'Сухие матчи'),
+               (f"{q['pim']:,}".replace(',',' '),'Штрафные минуты'),(q['ot'],'Победы в овертайме'),(q['so'],'Серии буллитов')],835,183)
+        box(52,1224,1096,140,'#112a32')
+        txt(95,1296,'Матчи с разницей в одну шайбу',42,green)
+        txt(1103,1296,q['close'],68,green,'rm')
+    elif page==2:
+        start(2,'Команды и достижения')
+        eligible=[t for t in teams if t['games']>=15] or teams
+        for j,(title,fn) in enumerate([('Доля побед',lambda t:t['w']/t['games']),('Побед подряд',lambda t:t['best']),('Сухие матчи',lambda t:t['dry']),('Всего побед',lambda t:t['w']),('Сыграно матчей',lambda t:t['games'])]):
+            val=max(map(fn,eligible if not j else teams))
+            top=[t['name'] for t in (eligible if not j else teams) if fn(t)==val]
+            if j==0 and len(eligible)<len(teams):title+=' · от 15 матчей'
+            strip(j,', '.join(top[:3])+(' и др.' if len(top)>3 else ''),str(val) if j else ('%.1f%%'%(100*val)).replace('.',','),title)
+    elif page==3:
+        start(3,'Лучшие бомбардиры')
+        leaders=[]
+        for t in teams:
+            for p in t['players'].values():
+                if p['role']!='p' or not p['rows']:continue
+                goals=sum(r[2] for r in p['rows'])
+                passes=sum(r[3] for r in p['rows'])
+                leaders.append((goals+passes,goals,passes,display(p['name']),t['name']))
+        for i,(v,a,b,n,t) in enumerate(sorted(leaders,reverse=True)[:5]):
+            strip(i,n,str(v)+' очк.',f'{t}   /   Голы {a}   •   Передачи {b}',1+sum(r[0]>v for r in leaders))
+        if not leaders:txt(60,600,'Нет данных о личных результатах',38,mut)
+    elif page==4:
+        start(4,'Матчи, которые запомнились')
+        for i,(l,r) in enumerate([('Самая крупная победа',db['best']),('Результативный матч с разницей в одну шайбу',db['close'])]):
+            if not r:continue
+            y=510+i*427
+            box(52,y,1096,383,pnl,line)
+            txt(92,y+59,l,35,blue,mx=843)
+            txt(1100,y+59,short(r[2]),34,mut,'rm')
+            txt(600,y+163,r[3],50,white,'mm',mx=1010)
+            txt(600,y+281,r[4],87,gold,'mm')
+    else:
+        start(5,'Хоккейный календарь')
+        months=db['months']
+        names='Янв Фев Мар Апр Май Июн Июл Авг Сен Окт Ноя Дек'.split()
+        txt(68,516,'Матчи по месяцам',35)
+        txt(934,516,'Игры',30,mut,'mm')
+        txt(1067,516,'Шайбы',30,mut,'mm')
+        step=min(110,800//len(months))
+        for i,(k,r) in enumerate(sorted(months.items())):
+            y=553+i*step+step//2
+            txt(70,y,names[int(k)-1],32)
+            mx=max(m['games'] for m in months.values())
+            box(184,y-13,642,26,pnl)
+            box(184,y-13,max(8,642*r['games']/mx),26,gold if r['games']==mx else blue)
+            txt(934,y,r['games'],36,white,'mm')
+            txt(1067,y,r['goals'],36,mut,'mm')
+    buf=io.BytesIO()
+    im.resize((W,H),Image.Resampling.LANCZOS).save(buf,'PNG')
+    buf.seek(0)
+    return buf
+
+
+def button(label, *parts):
+    return {'text':label,'callback_data':':'.join(('s','stat',*map(str,parts)))}
+
+
+def screen(data, parts):
+    ages=data['ages']
+    top=f"<b>Статистика 2026</b>  ·  01.01–{data['period']}\n"
+    if not parts:
+        buttons=[button(age,age) for age in sorted(ages)]
+        rows=[buttons[i:i+3] for i in range(0,len(buttons),3)]
+        rows.append([{'text':'‹ В меню','callback_data':'s:home'}])
+        return top+'Выберите год рождения для личной карточки или итогов турнира.',dict(inline_keyboard=rows)
+    age=parts[0]
+    db=ages[age]
+    top+=f"{age} г.р.  ·  {html.escape(db['tour'])}\n"
+    teams=db['teams']
+    tid=parts[1] if len(parts)>1 else ''
+    rows=[]
+    if not tid:
+        text=top+'Выберите команду или откройте пять карточек итогов.'
+        rows.append([button('📊 Итоги года',age,'album')])
+        options=[button(t['name'],age,k) for k,t in sorted(teams.items(),key=lambda z:z[1]['name']) if t['players']]
+        rows.extend([options[i:i+2] for i in range(0,len(options),2)])
+        rows.append([button('‹ Годы рождения')])
+    else:
+        team=teams[tid]
+        text=top+'<b>'+html.escape(team['name'])+'</b>\nВыберите игрока. Список составлен по доступным протоколам. 🧤 — вратари.'
+        options=[button(('🧤 ' if p['role']=='g' else '')+p['name'],age,tid,'get',k)
+                 for k,p in sorted(team['players'].items(),key=lambda z:(z[1]['role'],z[1]['name']))]
+        page=int(parts[2]) if len(parts)>2 else 0
+        if not 0<=page*PAGE<len(options):raise ValueError()
+        rows.extend([[b] for b in options[page*PAGE:(page+1)*PAGE]])
+        nav=[]
+        if page:nav.append(button('‹ Назад',age,tid,page-1))
+        if (page+1)*PAGE<len(options):nav.append(button('Ещё ›',age,tid,page+1))
+        if nav:rows.append(nav)
+        rows.append([button('‹ Команды',age)])
+    return text,dict(inline_keyboard=rows)
+
+
+def deliver(bot,chat,data,age,tid,pid):
+    try:
+        db=data['ages'][age]
+        if tid=='album':
+            media=[]
+            files={}
+            for i in range(1,6):
+                tag='page'+str(i)
+                files[tag]=(tag+'.png',render(data,age,page=i),'image/png')
+                media.append({'type':'photo','media':'attach://'+tag})
+            media[0]['caption']=f"Итоги 2026 • {age} г.р. • по {data['period']}\nЛичная карточка — /stats"
+            bot.tg.call('sendMediaGroup',dict(chat_id=chat,media=media),files=files,timeout=90)
+        else:
+            team=db['teams'][tid]
+            p=team['players'][pid]
+            photo=render(data,age,team,p)
+            caption=f"{display(p['name'])} • {team['name']} • {age} г.р.\nПо доступным протоколам spb.fhr.ru до {data['period']} включительно."
+            bot.tg.call('sendPhoto',dict(chat_id=chat,caption=caption),
+                        files={'photo':('stats.png',photo,'image/png')},timeout=60)
+    except Exception as exc:
+        print('[статистика] ошибка выдачи:',type(exc).__name__)
+        bot._send(chat,'Не удалось подготовить карточку. Повторите позже через /stats.',None)
+    finally:
+        with _guard:_busy.discard(chat)
+
+
+def handle(bot,chat,cq=None):
+    parts=cq['data'].split(':')[2:] if cq else []
+    try:
+        data=load()
+        if len(parts)==2 and parts[1]=='album' or len(parts)==4 and parts[2]=='get':
+            age,tid=parts[:2]
+            pid=parts[-1]
+            teams=data['ages'][age]['teams']
+            if tid!='album' and pid not in teams[tid]['players']:raise KeyError()
+            with _guard:
+                if chat in _busy or len(_busy)>=3:
+                    return bot._answer(cq,'Карточки уже готовятся. Подождите немного.')
+                _busy.add(chat)
+            try:
+                bot._answer(cq,'Готовлю статистику…')
+                threading.Thread(target=deliver,args=(bot,chat,data,age,tid,pid),daemon=True).start()
+            except Exception:
+                with _guard:_busy.discard(chat)
+                raise
+            return
+        text,kb=screen(data,parts)
+    except (OSError,ValueError,KeyError,IndexError):
+        text,kb='Статистика обновляется или меню устарело. Откройте /stats ещё раз.',None
+    if cq:
+        bot._answer(cq,None)
+        return bot._edit(chat,cq['message']['message_id'],text,kb)
+    return bot._send(chat,text,kb)

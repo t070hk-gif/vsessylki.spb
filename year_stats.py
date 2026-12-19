@@ -10,7 +10,7 @@
     python3 year_stats.py                    — собрать по сегодняшний день и прислать в личку
     python3 year_stats.py --to 24.10.2026    — по указанную дату
     python3 year_stats.py --preview          — только нарисовать картинки в year_stats/, не отправлять
-    python3 year_stats.py --monthly          — для cron: работает только в последний день месяца
+    python3 year_stats.py --monthly          — для cron: обновлять базу ежедневно, рассылка только в конце месяца
     python3 year_stats.py --stages           — какие группы и этапы (в т. ч. финальные) попадают в итоги
     python3 year_stats.py --publish-test     — показать в личке посты 31 декабря (итоги по темам) и поздравление
 """
@@ -33,6 +33,7 @@ BASE = Path(__file__).parent
 sys.path.insert(0, str(BASE))
 import spb_fhr_client
 import spb_protocol
+import annual_cards
 import generate_banner_v3 as tb
 import festive
 from config import TG_BOT_TOKEN, TG_CHAT_ID, ADMIN_ID
@@ -195,7 +196,10 @@ def game_details(session, game_id, cache):
         return cache[game_id]
     html = session.get(f"https://spb.fhr.ru/games/{game_id}/", timeout=25,
                        headers={"Referer": "https://spb.fhr.ru/tournaments/"}).text
+    if "match-protocol" not in html:
+        raise ValueError(f"Недоступен протокол {game_id}")
     cache[game_id] = parse_details(html)
+    cache[game_id].update(annual_cards.extra(html))
     time.sleep(0.3)
     return cache[game_id]
 
@@ -237,12 +241,12 @@ def collect(date_to):
                     col["ot"] += suffix == "ОТ"
                     col["so"] += suffix == "ПБ"
                     col["shutouts"] += (min(a, b) == 0 and suffix != "ПБ")
-                    games_of.setdefault(age, []).append({"date": d, "time": g.get("time") or "", "team1": g["team1"],
+                    games_of.setdefault(age, []).append({"gid": g["game_id"], "date": d, "time": g.get("time") or "", "team1": g["team1"],
                                                          "team2": g["team2"], "a": a, "b": b, "suffix": suffix, "info": info})
                     n += 1
                 tour_of[age] = tour if season == "cur" or age not in tour_of else tour_of[age]
                 print(f"   {age} {season} {label}: {n} матчей")
-                CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+                annual_cards.store(CACHE_FILE, cache)
     return stats, tour_of, games_of
 
 
@@ -672,14 +676,22 @@ def main():
     if "--stages" in sys.argv:
         show_stages()
         return
-    if "--monthly" in sys.argv and (datetime.now() + timedelta(days=1)).day != 1:
-        return                                   # не последний день месяца
+    if "--monthly" in sys.argv and datetime.now().year != YEAR:
+        return
+    index_only = "--monthly" in sys.argv and (datetime.now() + timedelta(days=1)).day != 1
     date_to = datetime.now()
     if "--to" in sys.argv:
         date_to = datetime.strptime(sys.argv[sys.argv.index("--to") + 1], "%d.%m.%Y")
     date_to = date_to.replace(hour=23, minute=59)
     print(f"Итоги {YEAR}: 01.01–{date_to:%d.%m.%Y}. Собираю данные spb.fhr.ru…")
     stats, tour_of, games_of = collect(date_to)
+    if "--preview" not in sys.argv and "--publish-test" not in sys.argv and "--to" not in sys.argv:
+        try:
+            annual_cards.build(stats, tour_of, games_of, date_to)
+        except Exception as exc:
+            print("[WARN] Личная статистика не обновлена:", type(exc).__name__)
+    if index_only:
+        return
     OUT_DIR.mkdir(exist_ok=True)
     period = f"01.01 – {date_to:%d.%m.%Y}"
     paths = [render(age, stats[age], tour_of.get(age), period, OUT_DIR / f"{age}.png")
