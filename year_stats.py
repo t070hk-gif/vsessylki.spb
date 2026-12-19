@@ -154,7 +154,39 @@ def cur_groups(session, slug, year_id):
     return groups or [("Все", None)]
 
 
-DETAILS_VERSION = 2
+DETAILS_VERSION = 3
+
+def result_suffix(score):
+    # The calendar distinguishes regulation, overtime and shootouts even
+    # when the match page repeats the same period list for mobile screens.
+    suffix = re.sub(r'^\s*\d+\s*:\s*\d+', '', score).strip().upper()
+    return {'Б':'ПБ','БУЛ':'ПБ','OT':'ОТ'}.get(suffix,suffix)
+
+
+def official_rows(source):
+    tables = [t for t in re.findall(r'<table\b.*?</table>',source,re.S) if 'cell player' in t]
+    if len(tables)!=2:return {}
+    sides={}
+    for i,table in enumerate(tables,1):
+        players=[]
+        for row in re.findall(r'<tr\b.*?</tr>',table,re.S):
+            name=re.search(r'class="text">([^<>]+)</span>',row)
+            if not name:continue
+            cols=[re.sub('<[^>]+>','',v).strip() for v in re.findall(r'<td\b.*?</td>',row,re.S)]
+            if len(cols)==6 and all(c.isdigit() for c in cols[2:5]):
+                players.append([H.unescape(name[1]).strip(),int(cols[2]),int(cols[3])])
+        if not players:return {}
+        sides[str(i)]=players
+    return sides
+
+
+def bind_teams(info,first,second):
+    if info.get('box'):
+        for index,kind in enumerate(('scorers','assists'),1):
+            info[kind]=[[p[0],team] for side,team in [('1',first),('2',second)]
+                        for p in info['box'][side] for _ in range(p[index])]
+    return info
+
 _ASSIST_FULL = re.compile(r"\d+\.\s*([А-ЯЁA-Z][А-ЯЁа-яёA-Za-z\-]+(?:\s+[А-ЯЁA-Z][а-яёa-z\-]+)?)")
 
 
@@ -166,12 +198,21 @@ def parse_details(html):
         events = spb_protocol.parse_events(html)
     except Exception:
         summ, events = {}, []
-    pen = summ.get("penalty") or (0, 0)
+    # A penalty shot (ШБ) has no duration. Include goalkeeper penalties.
+    pen = [0,0]
+    for e in events:
+        if 'штраф' not in e['label'].lower() and 'penalt' not in e['kind']:continue
+        for i,card in enumerate((e['left'],e['right'])):
+            if card:
+                m=re.fullmatch(r"\s*(\d+)\s*[’'′]?\s*",card.get('sidebar',''))
+                if m:pen[i]+=int(m[1])
     scorers, assists = [], []
+    by_side={'1':[], '2':[]}
     for e in events:
         if e["kind"] in ("", "goal") and re.fullmatch(r"\d+", e.get("label") or ""):
-            for card in (e["left"], e["right"]):
+            for side,card in (('1',e['left']),('2',e['right'])):
                 if card and card.get("name"):
+                    by_side[side].append((card['name'],_ASSIST_FULL.findall(card.get('label',''))))
                     scorers.append([card["name"], card.get("team", "")])
                     for a in _ASSIST_FULL.findall(card.get("label", "")):
                         assists.append([a.strip(), card.get("team", "")])
@@ -180,12 +221,27 @@ def parse_details(html):
         if e["kind"] == "keepers" or (e.get("label") or "").lower().startswith("вратар"):
             for card in (e["left"], e["right"]):
                 if card and card.get("name"):
-                    full[card["name"].split()[0]] = card["name"]
+                    full[(1 if card is e["left"] else 2,card["name"].split()[0])] = card["name"]
     keepers = {}
     for side in (1, 2):
         g = (summ.get("goalies") or {}).get(side) or []
-        keepers[str(side)] = [[full.get(n, n), int(conceded)] for n, conceded in g]
-    return {"v": DETAILS_VERSION, "periods": periods, "pim": int(pen[0]) + int(pen[1]),
+        keepers[str(side)] = [[full.get((side,n), n), int(conceded)] for n, conceded in g]
+    box=official_rows(html)
+    final=re.findall(r'class="text-score">\s*(\d+)\s*<',html)[:2]
+    # Some 1:0 results have blank scoring columns for both rosters.
+    # Fall back only if both teams and every named participant reconcile.
+    fallback=False
+    if (box and scorers and not any(g or p for rows in box.values() for _,g,p in rows)
+            and [len(by_side[s]) for s in ('1','2')]==list(map(int,final))):
+        index={s:{row[0]:row for row in rows} for s,rows in box.items()}
+        if all(n.strip() in index[s] for s,goals in by_side.items()
+               for author,helpers in goals for n in [author,*helpers]):
+            fallback=True
+            for s,goals in by_side.items():
+                for author,helpers in goals:
+                    index[s][author.strip()][1]+=1
+                    for helper in helpers:index[s][helper.strip()][2]+=1
+    return {"box": box, "from_events":fallback, "v": DETAILS_VERSION, "periods": periods, "pim": sum(pen), "penalty_sides":pen,
             "scorers": scorers, "assists": assists, "keepers": keepers,
             "teams": {str(k): v for k, v in (summ.get("teams") or {}).items()}}
 
@@ -198,6 +254,8 @@ def game_details(session, game_id, cache):
                        headers={"Referer": "https://spb.fhr.ru/tournaments/"}).text
     if "match-protocol" not in html:
         raise ValueError(f"Недоступен протокол {game_id}")
+    if not re.search(r'class="match-result">\s*(Окончен|Заверш[её]н)\s*<',html,re.I):
+        raise ValueError(f"Матч {game_id} ещё не завершён")
     cache[game_id] = parse_details(html)
     cache[game_id].update(annual_cards.extra(html))
     time.sleep(0.3)
@@ -231,9 +289,11 @@ def collect(date_to):
                     sc = re.match(r"\s*(\d+)\s*:\s*(\d+)", g.get("score") or "")
                     if not sc or not (date_from <= d <= date_to):
                         continue
-                    info = game_details(session, g["game_id"], cache)
+                    info = (dict(periods=[],pim=0,scorers=[],assists=[],keepers={})
+                            if result_suffix(g["score"]) in ("ТП","ТВ") else game_details(session, g["game_id"], cache))
                     a, b = int(sc.group(1)), int(sc.group(2))
-                    suffix = ps._overtime_suffix(info["periods"]) or ""
+                    suffix = result_suffix(g["score"])
+                    bind_teams(info,g["team1"],g["team2"])
                     col = stats.setdefault(age, {}).setdefault(column, {k: 0 for k, _ in METRICS})
                     col["games"] += 1
                     col["goals"] += a + b - (1 if suffix == "ПБ" else 0)      # победный буллит — не шайба
@@ -430,7 +490,7 @@ def records(games):
     for g in games:
         for side in ("1", "2"):
             ks = g["info"].get("keepers", {}).get(side) or []
-            if len(ks) == 1 and ks[0][1] == 0:
+            if len(ks)==1 and g['suffix'] not in ('ТП','ТВ','ПБ') and g['b' if side=='1' else 'a']==0:
                 team = g["team1"] if side == "1" else g["team2"]          # сторона 1 — первая команда календаря
                 zeros[(ks[0][0], _team(team))] += 1
     goals = lambda g: g["a"] + g["b"] - (1 if g["suffix"] == "ПБ" else 0)
@@ -461,7 +521,7 @@ def _wins_word(n):
 def render_records(age, rec, tour, period_text, out):
     W = 1280
     hdr = festive_header(age, tour, W)
-    sections = [("ЛУЧШИЕ БОМБАРДИРЫ", rec["scorers"], "гол."), ("ЛУЧШИЕ ПО ПЕРЕДАЧАМ", rec["assists"], "пер."),
+    sections = [("ЛУЧШИЕ СНАЙПЕРЫ", rec["scorers"], "гол."), ("ЛУЧШИЕ ПО ПЕРЕДАЧАМ", rec["assists"], "пер."),
                 ("ВРАТАРИ «НА НОЛЬ»", rec["zeros"], "матч.")]
     sections = [s for s in sections if s[1]]
     facts = [(name, val) for name, val in (("Крупнейшая победа", rec["biggest"]), ("Самая результативная игра", rec["richest"]),

@@ -16,6 +16,7 @@ INDEX = BASE / 'annual_2026.json'
 YEAR = 2026
 SEASON_INDEX = BASE / "season_current.json"
 PAGE = 10
+PAGES = 8
 _guard = threading.Lock()
 _busy = set()
 _cached = None
@@ -121,6 +122,8 @@ def build(stats, tours, games, end, target=INDEX, season=None):
             if not all(names) or names[0]==names[1]:
                 continue
             a,b=x['a'],x['b']
+            ys.bind_teams(info,x['team1'],x['team2'])
+            technical=x['suffix'] in ('ТП','ТВ')
             pb=x['suffix']=='ПБ'
             goals=a+b-int(pb)
             totals.update(dict(games=1,goals=goals,pim=info.get('pim',0),ot=int(x['suffix']=='ОТ'),
@@ -130,19 +133,31 @@ def build(stats, tours, games, end, target=INDEX, season=None):
             for idx,(u,v) in enumerate(((a,b),(b,a))):
                 s=str(idx+1)
                 name=names[idx]
-                team=teams.setdefault(key(name),dict(name=name,players={},games=0,w=0,run=0,best=0,dry=0))
+                team=teams.setdefault(key(name),dict(name=name,players={},games=0,w=0,run=0,best=0,dry=0,played=0,gf=0,ga=0,pim=0,protocols=0))
                 team['games']+=1
                 team['w']+=int(u>v)
                 team['run']=team['run']+1 if u>v else 0
                 team['best']=max(team['best'],team['run'])
                 team['dry']+=int(v==0 and not pb)
+                if not technical:
+                    team['played']+=1
+                    team['gf']+=u-int(pb and u>v)
+                    team['ga']+=v-int(pb and v>u)
+                    if info.get('penalty_sides') and (any(info.get('keepers',{}).values()) or info.get('scorers')):
+                        team['pim']+=info['penalty_sides'][idx]
+                        team['protocols']+=1
                 def person(raw,role):
                     n=' '.join(raw.split())
                     if not n or n.lower().startswith(('пустые ворота','пустые ворот','пустые','ворота пуст')):
                         return None
                     return team['players'].setdefault(key(role+n.casefold()),dict(name=n,role=role,rows=[]))
                 keep=[n for n,_ in info.get('keepers',{}).get(s,[]) if n and 'пуст' not in n.lower()]
-                for n in set(keep):
+                times=info.get('seconds',{}).get(s)
+                if times is not None:
+                    keep=[n for n,sec in times.items() if sec>0 and 'пуст' not in n.lower()]
+                if technical:continue
+                keep=set(keep)
+                for n in sorted(keep):
                     player=person(n,'g')
                     if player is None:continue
                     secs=info.get('seconds',{}).get(s,{}).get(n)
@@ -166,7 +181,7 @@ def build(stats, tours, games, end, target=INDEX, season=None):
         close=max((v for v in highlights if v[0]==1),default=None)
         dates=[h[2] for h in highlights]
         span=' — '.join(datetime.fromisoformat(x).strftime('%d.%m.%Y') for x in (min(dates),max(dates)))
-        data['ages'][age]=dict(span=span,teams=teams,total=totals,months=months,best=best,close=close,tour=tours[age])
+        data['ages'][age]=dict(span=span,teams=teams,total=totals,months=months,best=best,richest=max(highlights,key=lambda h:(h[1],-h[0])),close=close,tour=tours[age])
     if not data['ages']:raise ValueError('нет данных')
     if target.exists():
         prev=json.loads(target.read_text())
@@ -266,7 +281,7 @@ def render(data,age,team=None,player=None,page=1):
      txt(52,418,title,72,mx=1090 if i else 900)
      box(52,1410,1096,2,line,r=0)
      txt(54,1455,'ВСЕССЫЛКИ.СПБ',29);txt(600,1455,'ПО ПРОТОКОЛАМ    /    spb.fhr.ru' if data.get('final') else 'ПРЕДВАРИТЕЛЬНО    /    spb.fhr.ru',23,mut,'mm')
-     txt(1146,1455,f'0{i}   /   05' if i else ('ВРАТАРЬ' if player['role']=='g' else 'ИГРОК'),30,gold,'rm')
+     txt(1146,1455,f'{i:02}   /   {PAGES:02}' if i else ('ВРАТАРЬ' if player['role']=='g' else 'ИГРОК'),30,gold,'rm')
     def draw_logo(n,x,y,size):
         import post_standings as st
         import hashlib
@@ -352,14 +367,31 @@ def render(data,age,team=None,player=None,page=1):
         txt(1103,1296,q['close'],68,green,'rm')
     elif page==2:
         start(2,'Команды и достижения')
-        eligible=[t for t in teams if t['games']>=15] or teams
-        for j,(title,fn) in enumerate([('Доля побед',lambda t:t['w']/t['games']),('Серия побед',lambda t:t['best']),('Сухие матчи',lambda t:t['dry']),('Всего побед',lambda t:t['w']),('Сыграно матчей',lambda t:t['games'])]):
-            val=max(map(fn,eligible if not j else teams))
-            top=[t['name'] for t in (eligible if not j else teams) if fn(t)==val]
-            if j==0 and len(eligible)<len(teams):title+=' · от 15 матчей'
-            strip(j,', '.join(top[:3])+(' и др.' if len(top)>3 else ''),str(val) if j else ('%.1f%%'%(100*val)).replace('.',','),title)
-    elif page==3:
-        start(3,'Лучшие бомбардиры')
+        eligible=[t for t in teams if t.get('played',t['games'])>=15]
+        metrics=[
+            ('Доля побед',eligible,lambda t:t['w']/t['games'],max),
+            ('Серия побед',teams,lambda t:t['best'],max),
+            ('Сухие матчи',teams,lambda t:t['dry'],max),
+            ('Всего побед',teams,lambda t:t['w'],max),
+            ('Сыграно матчей',teams,lambda t:t['games'],max),
+            ('Забито за игру',eligible,lambda t:t['gf']/t['played'],max),
+            ('Пропущено за игру',eligible,lambda t:t['ga']/t['played'],min),
+            ('Минут штрафа за игру',[t for t in eligible if t.get('protocols',0)>=15],lambda t:t['pim']/t['protocols'],min)]
+        for j,(title,pool,fn,pick) in enumerate(metrics):
+            y=496+j*104
+            box(52,y,1096,94,pnl,line)
+            txt(76,y+47,title,30,mut,mx=321)
+            if not pool or (j>=5 and 'gf' not in pool[0]):
+                txt(1112,y+47,'—',36,gold,'rm')
+                continue
+            val=pick(map(fn,pool))
+            top=sorted(t['name'] for t in pool if fn(t)==val)
+            txt(420,y+47,', '.join(top[:2])+(' и др.' if len(top)>2 else ''),37,mx=505)
+            shown=f'{100*val:.1f}%' if j==0 else f'{val:.2f}' if j>=5 else str(val)
+            txt(1112,y+47,shown.replace('.',','),42,gold,'rm',mx=159)
+        txt(54,1363,'Доля побед и средние показатели — от 15 игр. Штрафы — по доступным протоколам.',26,mut,mx=1090)
+    elif page in (3,4,5):
+        start(page,{3:'Лучшие бомбардиры',4:'Лучшие снайперы',5:'Лучшие ассистенты'}[page])
         leaders=[]
         for t in teams:
             for p in t['players'].values():
@@ -367,21 +399,41 @@ def render(data,age,team=None,player=None,page=1):
                 goals=sum(r[2] for r in p['rows'])
                 passes=sum(r[3] for r in p['rows'])
                 leaders.append((goals+passes,goals,passes,display(p['name']),t['name']))
-        for i,(v,a,b,n,t) in enumerate(sorted(leaders,reverse=True)[:5]):
-            strip(i,n,f'{v} {points(v)}',f'{t}   /   {a} {goals_label(a)}   •   {b} {assists_label(b)}',1+sum(r[0]>v for r in leaders))
+        col=page-3
+        leaders=[row for row in leaders if row[col]]
+        leaders.sort(key=lambda r:(-r[col],-r[0],-r[1],r[3],r[4]))
+        for i,row in enumerate(leaders[:5]):
+            v,g,p,n,t=row
+            value=row[col]
+            unit=(points,goals_label,assists_label)[col](value)
+            sub=(f'{g} {goals_label(g)}   •   {p} {assists_label(p)}' if page==3 else f'{v} {points(v)}')
+            strip(i,n,f'{value} {unit}',f'{t}   /   {sub}',1+sum(r[col]>value for r in leaders))
         if not leaders:txt(60,600,'Нет данных о личных результатах',38,mut)
-    elif page==4:
-        start(4,'Матчи, которые запомнились')
-        for i,(l,r) in enumerate([('Самая крупная победа',db['best']),('Самый результативный матч с разницей в одну шайбу',db['close'])]):
+        txt(54,1373,'По таблицам игроков в доступных протоколах. Результаты указаны по командам.',26,mut,mx=1090)
+    elif page==6:
+        start(6,'Вратари • матчи на ноль')
+        leaders=[]
+        for t in teams:
+            for p in t['players'].values():
+                if p['role']!='g':continue
+                solo=sum(r[6] for r in p['rows'])
+                if solo:leaders.append((solo,display(p['name']),t['name']))
+        for i,(v,n,t) in enumerate(sorted(leaders,key=lambda r:(-r[0],r[1],r[2]))[:5]):
+            strip(i,n,f'{v} {matches(v)}',t,1+sum(r[0]>v for r in leaders))
+        if not leaders:txt(60,600,'Нет подтверждённых индивидуальных сухих матчей',36,mut)
+        txt(54,1373,'Учитываются только матчи, в которых ворота защищал один вратарь.',27,mut)
+    elif page==7:
+        start(7,'Матчи, которые запомнились')
+        for i,(l,r) in enumerate([('Самая крупная победа',db['best']),('Самый результативный матч',db.get('richest')),('Самый результативный матч с разницей в одну шайбу',db['close'])]):
             if not r:continue
-            y=510+i*427
-            box(52,y,1096,383,pnl,line)
-            txt(92,y+59,l,35,blue,mx=843)
-            txt(1100,y+59,short(r[2]),34,mut,'rm')
-            txt(600,y+163,r[3],50,white,'mm',mx=1010)
-            txt(600,y+281,r[4],87,gold,'mm')
+            y=496+i*297
+            box(52,y,1096,275,pnl,line)
+            txt(92,y+44,l,33,blue,mx=832)
+            txt(1100,y+44,short(r[2]),32,mut,'rm')
+            txt(600,y+122,r[3],48,white,'mm',mx=1010)
+            txt(600,y+215,r[4],74,gold,'mm')
     else:
-        start(5,'Хоккейный календарь')
+        start(8,'Хоккейный календарь')
         months=db['months']
         names='Янв. Февр. Март Апр. Май Июнь Июль Авг. Сент. Окт. Нояб. Дек.'.split()
         txt(68,516,'Матчи по месяцам',35)
@@ -433,7 +485,7 @@ def screen(data, parts):
     tid=parts[1] if len(parts)>1 else ''
     rows=[]
     if not tid:
-        text=top+'Выберите команду или откройте пять карточек итогов.'
+        text=top+'Выберите команду или откройте альбом итогов.'
         rows.append([item('📊 Итоги сезона' if season else '📊 Итоги года',age,'album')])
         options=[item(t['name'],age,k) for k,t in sorted(teams.items(),key=lambda z:z[1]['name']) if t['players']]
         rows.extend([options[i:i+2] for i in range(0,len(options),2)])
@@ -461,7 +513,7 @@ def deliver(bot,chat,data,age,tid,pid):
         if tid=='album':
             media=[]
             files={}
-            for i in range(1,6):
+            for i in range(1,PAGES+1):
                 tag='page'+str(i)
                 files[tag]=(tag+'.png',render(data,age,page=i),'image/png')
                 media.append({'type':'photo','media':'attach://'+tag})

@@ -43,7 +43,7 @@ def complete(rows,known,today,local):
     if not counts or max(counts)<START or max(counts)>today:return False
     if local and (max(local)>max(counts) or local[max(counts)]>counts[max(counts)]):return False
     for g in current.values():
-        if not re.fullmatch(r'\s*\d+\s*:\s*\d+(?:\s*(?:ТП|ТВ|ОТ|ПБ|Б|OT))?\s*',g['score'] or '',re.I):
+        if not re.fullmatch(r'\s*\d+\s*:\s*\d+(?:\s*(?:ТП|ТВ|ОТ|ПБ|БУЛ|Б|OT))?\s*',g['score'] or '',re.I):
             return False
     return True
 
@@ -52,7 +52,12 @@ def protocol(session,k,g):
     r=session.get('https://spb.fhr.ru/games/'+k+'/',timeout=18)
     r.raise_for_status()
     if not re.search(r'class="match-result">\s*(Окончен|Заверш[её]н)\s*<',r.text,re.I):return None
+    score=re.findall(r'class="text-score">\s*(\d+)\s*<',r.text)[:2]
+    if list(map(int,score))!=list(map(int,re.findall(r'\d+',g['score'])[:2])):return None
     info=ys.parse_details(r.text)
+    if not info.get('box'):return None
+    if sum(map(int,score))>int(ys.result_suffix(g['score'])=='ПБ') and not any(
+            row[1] for rows in info['box'].values() for row in rows):return None
     if not info.get('periods') or 'match-protocol' not in r.text:return None
     if not any(info.get('keepers',{}).values()) and not info['scorers']:return None
     info.update(cards.extra(r.text))
@@ -74,7 +79,7 @@ def make_data(age,seed,rows,cache,session,tour,folder):
         if re.search('Т[ПВ]',score):
             info=cache.get(k) or dict(periods=[],pim=0)
         elif dt>=date(2026,12,19) or k not in cache:
-            signature=[g['date'],score,g['team1'],g['team2']]
+            signature=[ys.DETAILS_VERSION,g['date'],score,g['team1'],g['team2']]
             if verified.get(k,{}).get('signature')!=signature:
                 info=protocol(session,k,g)
                 if info is None:return None
@@ -84,7 +89,7 @@ def make_data(age,seed,rows,cache,session,tour,folder):
             info=verified[k]['info']
         else:
             info=cache[k]
-        suffix='ПБ' if 'ПБ' in score else 'ОТ' if 'ОТ' in score else ys.ps._overtime_suffix(info['periods']) or ''
+        suffix=ys.result_suffix(score)
         games.append(dict(gid=k,date=dt,time=g['time'],team1=g['team1'],team2=g['team2'],a=a,b=b,suffix=suffix,info=info))
     data=cards.build({}, {age:tour},{age:games},datetime(2026,12,31),folder/'draft.json')
     if not data or data['ages'][age]['total']['games']!=len(games):raise ValueError('Неполный набор игр')
@@ -99,14 +104,14 @@ def publish(age,data,marker,post=None):
     if not topic:raise ValueError('Отсутствует тема')
     media=[]
     files={}
-    for i in range(1,6):
+    for i in range(1,cards.PAGES+1):
         tag=f'card{i}'
         files[tag]=(tag+'.png',cards.render(data,age,page=i),'image/png')
         media.append(dict(type='photo',media='attach://'+tag))
     q=data['ages'][age]['total']
     media[0]['caption']=(f"🏒 Итоги 2026 года • {age} г.р.\n"
         f"Матчей — {q['games']}, шайб — {q['goals']}.\n"
-        "В альбоме — команды, бомбардиры, рекорды и календарь за январь–декабрь.\n\n"
+        "В альбоме — команды, бомбардиры, снайперы, ассистенты, вратари, рекорды и календарь за январь–декабрь.\n\n"
         "📊 Получить личную статистику в боте\nhttps://t.me/HockeySPBSchedule_Bot?start=stats")
     payload=dict(chat_id=ys.TG_CHAT_ID,message_thread_id=topic,media=json.dumps(media,ensure_ascii=False))
     with marker.open('x') as out:
@@ -114,14 +119,18 @@ def publish(age,data,marker,post=None):
     try:
         result=(post or requests.post)('https://api.telegram.org/bot'+ys.TG_BOT_TOKEN+'/sendMediaGroup',
                                       data=payload,files=files,timeout=100).json()
-    except requests.exceptions.ConnectTimeout:
-        marker.unlink()
+    except requests.exceptions.ConnectionError as exc:
+        # Retry only failures before Telegram could have received the request.
+        from urllib3.exceptions import NewConnectionError
+        reason=getattr(exc.args[0],'reason',None) if exc.args else None
+        if isinstance(exc,requests.exceptions.ConnectTimeout) or isinstance(reason,NewConnectionError):
+            marker.unlink()
         raise
     if result.get('ok') is False:
         marker.unlink()
         raise RuntimeError('Telegram '+str(result.get('error_code')))
     ids=[m['message_id'] for m in result['result']]
-    if len(ids)!=5:raise ValueError('Неполное подтверждение Telegram')
+    if len(ids)!=cards.PAGES:raise ValueError('Неполное подтверждение Telegram')
     cards.store(marker,dict(status='sent',ids=ids,topic=topic))
     return True
 

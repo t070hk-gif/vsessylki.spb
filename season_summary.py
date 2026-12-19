@@ -83,8 +83,7 @@ def collect_age(ys,session,t,rows,today,cache):
         else:
             info=ys.game_details(session,gid,cache)
         result.append(dict(gid=gid,date=d,time=g['time'],team1=g['team1'],team2=g['team2'],
-                           a=int(sc[1]),b=int(sc[2]),suffix=('ПБ' if 'ПБ' in g['score'] else 'ОТ' if 'ОТ' in g['score']
-                                   else ys.ps._overtime_suffix(info['periods']) or ''),info=info))
+                           a=int(sc[1]),b=int(sc[2]),suffix=ys.result_suffix(g['score']),info=info))
     return result
 
 
@@ -103,7 +102,7 @@ def send(data,age,chat,topic,marker,token,post=None):
     if marker.exists():return False
     media=[]
     files={}
-    for i in range(1,6):
+    for i in range(1,cards.PAGES+1):
         tag='card'+str(i)
         files[tag]=(tag+'.png',cards.render(dict(data,final=True),age,page=i),'image/png')
         media.append(dict(type='photo',media='attach://'+tag))
@@ -118,14 +117,18 @@ def send(data,age,chat,topic,marker,token,post=None):
     try:
         result=(post or requests.post)('https://api.telegram.org/bot'+token+'/sendMediaGroup',
                                       data=payload,files=files,timeout=120).json()
-    except requests.exceptions.ConnectTimeout:
-        marker.unlink()
+    except requests.exceptions.ConnectionError as exc:
+        # Retry only failures before Telegram could have received the request.
+        from urllib3.exceptions import NewConnectionError
+        reason=getattr(exc.args[0],'reason',None) if exc.args else None
+        if isinstance(exc,requests.exceptions.ConnectTimeout) or isinstance(reason,NewConnectionError):
+            marker.unlink()
         raise
     if result.get('ok') is False:
         marker.unlink()
         raise RuntimeError('Отказ Telegram '+str(result.get('error_code')))
     ids=[m['message_id'] for m in result['result']]
-    if len(ids)!=5:raise ValueError('Не все карточки подтверждены')
+    if len(ids)!=cards.PAGES:raise ValueError('Не все карточки подтверждены')
     cards.store(marker,dict(status='sent',ids=ids))
     return True
 
