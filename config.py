@@ -78,3 +78,6 @@ try:
     _rs.default_headers = _ru.default_headers = _default_headers_no_zstd
 except Exception as _e:
     print(f"[WARN] не удалось отключить zstd: {_e}")
+
+import telegram_dns as _telegram_dns
+_telegram_dns.install()
