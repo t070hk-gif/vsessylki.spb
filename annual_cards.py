@@ -22,6 +22,43 @@ _cached = None
 _stamp = None
 
 
+def form(n, one, few, many):
+    """Форма существительного после целого числа, включая 11–14."""
+    n=abs(n)
+    if 11 <= n % 100 <= 14:
+        return many
+    if n % 10 == 1:
+        return one
+    return few if 2 <= n % 10 <= 4 else many
+
+
+def matches(n):
+    return form(n, "матч", "матча", "матчей")
+
+
+def points(n):
+    return form(n, "очко", "очка", "очков")
+
+
+def goals_label(n):
+    return form(n, "гол", "гола", "голов")
+
+
+def assists_label(n):
+    return form(n, "передача", "передачи", "передач")
+
+
+def overview_tiles(q, team_count):
+    return [
+        (q["games"], matches(q["games"])),
+        (team_count, form(team_count,"команда","команды","команд")),
+        (q["dry"], form(q["dry"],"сухой матч","сухих матча","сухих матчей")),
+        (f"{q['pim']:,}".replace(","," "),form(q["pim"],"штрафная минута","штрафные минуты","штрафных минут")),
+        (q["ot"], form(q["ot"],"победа","победы","побед")+" в овертайме"),
+        (q["so"], form(q["so"],"серия","серии","серий")+" буллитов"),
+    ]
+
+
 def key(text):
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
@@ -267,7 +304,7 @@ def render(data,age,team=None,player=None,page=1):
         if goalie:
             solo=[r for r in rows if r[6]]
             shared=sum(r[7] for r in rows)
-            tiles([(len(solo),'Матчи на ноль'),(len(rows),'Матчи в протоколах'),(shared,'Общие сухие матчи'),
+            tiles([(len(solo),matches(len(solo))+' на ноль'),(len(rows),matches(len(rows))+' в протоколах'),(shared,form(shared,'общий сухой матч','общих сухих матча','общих сухих матчей')),
                    (goalie_seconds(rows,player['name']),'Время, мин:сек'),('—','Броски в створ'),('—','Отражено, %')],548,156)
             txt(54,894,'Матчи на ноль' if solo else 'Последние матчи',41)
             txt(1140,894,'СОПЕРНИК   /   СЧЁТ КОМАНДЫ',26,mut,'rm')
@@ -284,39 +321,39 @@ def render(data,age,team=None,player=None,page=1):
             passes=sum(r[3] for r in rows)
             box(52,555,1096,253,'#112540',line)
             led(249,653,goals+passes,15)
-            txt(249,755,'Очки',36,white,'mm')
-            for x,v,l in [(615,goals,'Голы'),(960,passes,'Передачи')]:
+            txt(249,755,points(goals+passes),36,white,'mm')
+            for x,v,l in [(615,goals,goals_label(goals)),(960,passes,assists_label(passes))]:
                 txt(x,650,v,87,white,'mm')
                 txt(x,755,l,36,blue,'mm')
-            for x,n,l in [(52,len(rows),'Игры с очками'),(609,sum(r[2]+r[3]>=2 for r in rows),'Игры с 2+ очками')]:
+            multi=sum(r[2]+r[3]>=2 for r in rows)
+            for x,n,l in [(52,len(rows),matches(len(rows))+' с очками'),(609,multi,matches(multi)+' с 2+ очками')]:
                 box(x,835,539,145)
                 txt(x+29,907,n,67,gold)
-                txt(x+505,907,l,33,white,'rm')
+                txt(x+505,907,l,33,white,'rm',mx=360)
             txt(54,1040,'Лучшие матчи по очкам' if rows else 'Нет записей о голах или передачах',43)
             for i,(dt,opp,a,b) in enumerate(sorted(rows,key=lambda r:-(r[2]+r[3]))[:2]):
                 y=1098+i*107
                 box(52,y,1096,94)
                 txt(82,y+47,short(dt),34,blue)
                 txt(234,y+47,opp,34,mx=550)
-                txt(1110,y+47,f'{a} + {b}   /   {a+b} очк.',36,white,'rm')
+                txt(1110,y+47,f'{a} + {b}   /   {a+b} {points(a+b)}',36,white,'rm')
             txt(54,1356,'По доступным протоколам этой команды. Голы + передачи = очки.',29,mut)
     elif page==1:
         start(1,'Сезон в цифрах' if season else 'Год в цифрах')
         box(52,493,1096,320,'#10233b','#355172')
         led(351,630,q['goals'],19)
-        txt(351,752,'Заброшено шайб',37,white,'mm')
+        txt(351,752,form(q['goals'],'шайба','шайбы','шайб'),37,white,'mm')
         box(667,550,2,208,line,r=0)
         txt(904,609,("%.2f"%(q['goals']/q['games'])).replace('.',','),102,blue,'mm')
-        txt(904,708,'Шайб за матч',36,white,'mm')
-        tiles([(q['games'],'Матчи'),(len(teams),'Команды'),(q['dry'],'Сухие матчи'),
-               (f"{q['pim']:,}".replace(',',' '),'Штрафные минуты'),(q['ot'],'Победы в овертайме'),(q['so'],'Серии буллитов')],835,183)
+        txt(904,708,'шайбы за матч',36,white,'mm')
+        tiles(overview_tiles(q,len(teams)),835,183)
         box(52,1224,1096,140,'#112a32')
         txt(95,1296,'Матчи с разницей в одну шайбу',42,green)
         txt(1103,1296,q['close'],68,green,'rm')
     elif page==2:
         start(2,'Команды и достижения')
         eligible=[t for t in teams if t['games']>=15] or teams
-        for j,(title,fn) in enumerate([('Доля побед',lambda t:t['w']/t['games']),('Побед подряд',lambda t:t['best']),('Сухие матчи',lambda t:t['dry']),('Всего побед',lambda t:t['w']),('Сыграно матчей',lambda t:t['games'])]):
+        for j,(title,fn) in enumerate([('Доля побед',lambda t:t['w']/t['games']),('Серия побед',lambda t:t['best']),('Сухие матчи',lambda t:t['dry']),('Всего побед',lambda t:t['w']),('Сыграно матчей',lambda t:t['games'])]):
             val=max(map(fn,eligible if not j else teams))
             top=[t['name'] for t in (eligible if not j else teams) if fn(t)==val]
             if j==0 and len(eligible)<len(teams):title+=' · от 15 матчей'
@@ -331,11 +368,11 @@ def render(data,age,team=None,player=None,page=1):
                 passes=sum(r[3] for r in p['rows'])
                 leaders.append((goals+passes,goals,passes,display(p['name']),t['name']))
         for i,(v,a,b,n,t) in enumerate(sorted(leaders,reverse=True)[:5]):
-            strip(i,n,str(v)+' очк.',f'{t}   /   Голы {a}   •   Передачи {b}',1+sum(r[0]>v for r in leaders))
+            strip(i,n,f'{v} {points(v)}',f'{t}   /   {a} {goals_label(a)}   •   {b} {assists_label(b)}',1+sum(r[0]>v for r in leaders))
         if not leaders:txt(60,600,'Нет данных о личных результатах',38,mut)
     elif page==4:
         start(4,'Матчи, которые запомнились')
-        for i,(l,r) in enumerate([('Самая крупная победа',db['best']),('Результативный матч с разницей в одну шайбу',db['close'])]):
+        for i,(l,r) in enumerate([('Самая крупная победа',db['best']),('Самый результативный матч с разницей в одну шайбу',db['close'])]):
             if not r:continue
             y=510+i*427
             box(52,y,1096,383,pnl,line)
@@ -346,7 +383,7 @@ def render(data,age,team=None,player=None,page=1):
     else:
         start(5,'Хоккейный календарь')
         months=db['months']
-        names='Янв Фев Мар Апр Май Июн Июл Авг Сен Окт Ноя Дек'.split()
+        names='Янв. Февр. Март Апр. Май Июнь Июль Авг. Сент. Окт. Нояб. Дек.'.split()
         txt(68,516,'Матчи по месяцам',35)
         txt(934,516,'Игры',30,mut,'mm')
         txt(1067,516,'Шайбы',30,mut,'mm')
