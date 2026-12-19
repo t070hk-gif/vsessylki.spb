@@ -64070,3 +64070,6 @@
 19.12 15:43:00 запуск live_watcher.py
 19.12 15:44:00 запуск live_watcher.py
 19.12 15:44:00 запуск post_schedule.py
+19.12 15:45:00 запуск live_watcher.py
+19.12 15:46:00 запуск live_watcher.py
+19.12 15:46:00 запуск post_schedule.py
