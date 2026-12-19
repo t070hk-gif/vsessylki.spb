@@ -10,7 +10,7 @@
     python3 year_stats.py                    — собрать по сегодняшний день и прислать в личку
     python3 year_stats.py --to 24.10.2026    — по указанную дату
     python3 year_stats.py --preview          — только нарисовать картинки в year_stats/, не отправлять
-    python3 year_stats.py --monthly          — для cron: обновлять базу ежедневно, рассылка только в конце месяца
+    python3 year_stats.py --monthly          — для cron: ежедневная проверка итогов сезона и обновление личных карточек
     python3 year_stats.py --stages           — какие группы и этапы (в т. ч. финальные) попадают в итоги
     python3 year_stats.py --publish-test     — показать в личке посты 31 декабря (итоги по темам) и поздравление
 """
@@ -676,9 +676,15 @@ def main():
     if "--stages" in sys.argv:
         show_stages()
         return
-    if "--monthly" in sys.argv and datetime.now().year != YEAR:
-        return
-    index_only = "--monthly" in sys.argv and (datetime.now() + timedelta(days=1)).day != 1
+    index_only = "--monthly" in sys.argv
+    if index_only:
+        import season_summary
+        try:
+            season_summary.run(sys.modules[__name__], preview=any(flag in sys.argv for flag in ("--preview","--publish-test","--to")))
+        except Exception as exc:
+            print("[WARN] Проверка сезона:",type(exc).__name__)
+        if datetime.now().year != YEAR:
+            return
     date_to = datetime.now()
     if "--to" in sys.argv:
         date_to = datetime.strptime(sys.argv[sys.argv.index("--to") + 1], "%d.%m.%Y")

@@ -14,6 +14,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent
 INDEX = BASE / 'annual_2026.json'
 YEAR = 2026
+SEASON_INDEX = BASE / "season_current.json"
 PAGE = 10
 _guard = threading.Lock()
 _busy = set()
@@ -62,9 +63,10 @@ def extra(source):
     return dict(seconds=result, roster=rosters)
 
 
-def build(stats, tours, games, end, target=INDEX):
+def build(stats, tours, games, end, target=INDEX, season=None):
     import year_stats as ys
     data = dict(period=end.strftime('%d.%m.%Y'), ages={})
+    if season:data["season"]=season
     for age, rows in games.items():
         teams={}
         seen=set()
@@ -86,7 +88,7 @@ def build(stats, tours, games, end, target=INDEX):
             goals=a+b-int(pb)
             totals.update(dict(games=1,goals=goals,pim=info.get('pim',0),ot=int(x['suffix']=='ОТ'),
                                so=int(pb),dry=int(min(a,b)==0 and not pb),close=int(abs(a-b)==1)))
-            months[dt[5:7]].update(dict(games=1,goals=goals))
+            months[dt[:7] if season else dt[5:7]].update(dict(games=1,goals=goals))
             highlights.append([abs(a-b),goals,dt,' — '.join(names),f"{a}:{b} {x['suffix']}".strip()])
             for idx,(u,v) in enumerate(((a,b),(b,a))):
                 s=str(idx+1)
@@ -125,7 +127,9 @@ def build(stats, tours, games, end, target=INDEX):
         if not teams:continue
         best=max(highlights)
         close=max((v for v in highlights if v[0]==1),default=None)
-        data['ages'][age]=dict(teams=teams,total=totals,months=months,best=best,close=close,tour=tours[age])
+        dates=[h[2] for h in highlights]
+        span=' — '.join(datetime.fromisoformat(x).strftime('%d.%m.%Y') for x in (min(dates),max(dates)))
+        data['ages'][age]=dict(span=span,teams=teams,total=totals,months=months,best=best,close=close,tour=tours[age])
     if not data['ages']:raise ValueError('нет данных')
     if target.exists():
         prev=json.loads(target.read_text())
@@ -188,7 +192,11 @@ def render(data,age,team=None,player=None,page=1):
     db=data['ages'][age]
     teams=list(db['teams'].values())
     q=db['total']
-    head=ys.festive_header(age,db['tour']).resize((2400,562),Image.Resampling.LANCZOS)
+    season=data.get('season')
+    if season:
+        head=ys.tb.make_banner(age,tournament=db['tour']).resize((2400,520),Image.Resampling.LANCZOS)
+    else:
+        head=ys.festive_header(age,db['tour']).resize((2400,562),Image.Resampling.LANCZOS)
     im=d=None
     D=2;W=1200;H=1500
     bg='#080e1b';pnl='#121e32';line='#2b3c55';mut='#abbed7';gold='#ffca42';blue='#57d6ff';white='#f6f9ff';green='#55e5b3';red='#ff5481'
@@ -206,10 +214,12 @@ def render(data,age,team=None,player=None,page=1):
     def start(i,title,eyebrow='ИТОГИ 2026'):
      nonlocal im,d
      im=Image.new('RGB',(W*D,H*D),bg);d=ImageDraw.Draw(im);im.paste(head)
-     txt(54,338,eyebrow,30,gold);txt(1146,338,'01.01.2026  —  '+data['period'],28,mut,'rm')
+     if season:eyebrow=('ИТОГИ' if i else eyebrow)+'  •  СЕЗОН '+season
+     txt(54,338,eyebrow,30,gold)
+     txt(1146,338,db['span'] if season else '01.01.2026  —  '+data['period'],28,mut,'rm')
      txt(52,418,title,72,mx=1090 if i else 900)
      box(52,1410,1096,2,line,r=0)
-     txt(54,1455,'ВСЕССЫЛКИ.СПБ',29);txt(600,1455,'ПРЕДВАРИТЕЛЬНО    /    spb.fhr.ru',23,mut,'mm')
+     txt(54,1455,'ВСЕССЫЛКИ.СПБ',29);txt(600,1455,'ПО ПРОТОКОЛАМ    /    spb.fhr.ru' if data.get('final') else 'ПРЕДВАРИТЕЛЬНО    /    spb.fhr.ru',23,mut,'mm')
      txt(1146,1455,f'0{i}   /   05' if i else ('ВРАТАРЬ' if player['role']=='g' else 'ИГРОК'),30,gold,'rm')
     def draw_logo(n,x,y,size):
         import post_standings as st
@@ -282,7 +292,7 @@ def render(data,age,team=None,player=None,page=1):
                 txt(1110,y+47,f'{a} + {b}   /   {a+b} очк.',36,white,'rm')
             txt(54,1356,'По доступным протоколам этой команды. Голы + передачи = очки.',29,mut)
     elif page==1:
-        start(1,'Год в цифрах')
+        start(1,'Сезон в цифрах' if season else 'Год в цифрах')
         box(52,493,1096,320,'#10233b','#355172')
         led(351,630,q['goals'],19)
         txt(351,752,'Заброшено шайб',37,white,'mm')
@@ -334,7 +344,7 @@ def render(data,age,team=None,player=None,page=1):
         step=min(110,800//len(months))
         for i,(k,r) in enumerate(sorted(months.items())):
             y=553+i*step+step//2
-            txt(70,y,names[int(k)-1],32)
+            txt(70,y,names[int(k[-2:])-1],32)
             mx=max(m['games'] for m in months.values())
             box(184,y-13,642,26,pnl)
             box(184,y-13,max(8,642*r['games']/mx),26,gold if r['games']==mx else blue)
@@ -351,44 +361,56 @@ def button(label, *parts):
 
 
 def screen(data, parts):
+    season=data.get('season')
+    def item(label,*args):
+        return button(label,*((['season'] if season else [])+list(args)))
+
     ages=data['ages']
     top=f"<b>Статистика 2026</b>  ·  01.01–{data['period']}\n"
+    if season:top=f"<b>Сезон {season}</b>  ·  по {data['period']}\n"
     if not parts:
-        buttons=[button(age,age) for age in sorted(ages)]
+        buttons=[item(age,age) for age in sorted(ages)]
         rows=[buttons[i:i+3] for i in range(0,len(buttons),3)]
+        if season:
+            rows.append([button('Архив за 2026 год')])
+        elif SEASON_INDEX.exists():
+            rows.insert(0,[button('🏒 Статистика сезона','season')])
         rows.append([{'text':'‹ В меню','callback_data':'s:home'}])
         return top+'Выберите год рождения для личной карточки или итогов турнира.',dict(inline_keyboard=rows)
     age=parts[0]
     db=ages[age]
+    if season and db.get('period'):
+        top=f"<b>Сезон {season}</b>  ·  по {db['period']}\n"
     top+=f"{age} г.р.  ·  {html.escape(db['tour'])}\n"
     teams=db['teams']
     tid=parts[1] if len(parts)>1 else ''
     rows=[]
     if not tid:
         text=top+'Выберите команду или откройте пять карточек итогов.'
-        rows.append([button('📊 Итоги года',age,'album')])
-        options=[button(t['name'],age,k) for k,t in sorted(teams.items(),key=lambda z:z[1]['name']) if t['players']]
+        rows.append([item('📊 Итоги сезона' if season else '📊 Итоги года',age,'album')])
+        options=[item(t['name'],age,k) for k,t in sorted(teams.items(),key=lambda z:z[1]['name']) if t['players']]
         rows.extend([options[i:i+2] for i in range(0,len(options),2)])
-        rows.append([button('‹ Годы рождения')])
+        rows.append([item('‹ Годы рождения')])
     else:
         team=teams[tid]
         text=top+'<b>'+html.escape(team['name'])+'</b>\nВыберите игрока. Список составлен по доступным протоколам. 🧤 — вратари.'
-        options=[button(('🧤 ' if p['role']=='g' else '')+p['name'],age,tid,'get',k)
+        options=[item(('🧤 ' if p['role']=='g' else '')+p['name'],age,tid,'get',k)
                  for k,p in sorted(team['players'].items(),key=lambda z:(z[1]['role'],z[1]['name']))]
         page=int(parts[2]) if len(parts)>2 else 0
         if not 0<=page*PAGE<len(options):raise ValueError()
         rows.extend([[b] for b in options[page*PAGE:(page+1)*PAGE]])
         nav=[]
-        if page:nav.append(button('‹ Назад',age,tid,page-1))
-        if (page+1)*PAGE<len(options):nav.append(button('Ещё ›',age,tid,page+1))
+        if page:nav.append(item('‹ Назад',age,tid,page-1))
+        if (page+1)*PAGE<len(options):nav.append(item('Ещё ›',age,tid,page+1))
         if nav:rows.append(nav)
-        rows.append([button('‹ Команды',age)])
+        rows.append([item('‹ Команды',age)])
     return text,dict(inline_keyboard=rows)
 
 
 def deliver(bot,chat,data,age,tid,pid):
     try:
         db=data['ages'][age]
+        if db.get('period'):data=dict(data,period=db['period'])
         if tid=='album':
             media=[]
             files={}
@@ -396,13 +418,15 @@ def deliver(bot,chat,data,age,tid,pid):
                 tag='page'+str(i)
                 files[tag]=(tag+'.png',render(data,age,page=i),'image/png')
                 media.append({'type':'photo','media':'attach://'+tag})
-            media[0]['caption']=f"Итоги 2026 • {age} г.р. • по {data['period']}\nЛичная карточка — /stats"
+            tag="сезона "+data["season"] if data.get("season") else "2026"
+            media[0]['caption']=f"Итоги {tag} • {age} г.р. • по {data['period']}\nЛичная карточка — /stats"
             bot.tg.call('sendMediaGroup',dict(chat_id=chat,media=media),files=files,timeout=90)
         else:
             team=db['teams'][tid]
             p=team['players'][pid]
             photo=render(data,age,team,p)
             caption=f"{display(p['name'])} • {team['name']} • {age} г.р.\nПо доступным протоколам spb.fhr.ru до {data['period']} включительно."
+            if data.get("season"):caption="Сезон "+data["season"]+"\n"+caption
             bot.tg.call('sendPhoto',dict(chat_id=chat,caption=caption),
                         files={'photo':('stats.png',photo,'image/png')},timeout=60)
     except Exception as exc:
@@ -415,7 +439,11 @@ def deliver(bot,chat,data,age,tid,pid):
 def handle(bot,chat,cq=None):
     parts=cq['data'].split(':')[2:] if cq else []
     try:
-        data=load()
+        if parts and parts[0]=='season':
+            parts=parts[1:]
+            data=json.loads(SEASON_INDEX.read_text(encoding="utf-8"))
+        else:
+            data=load()
         if len(parts)==2 and parts[1]=='album' or len(parts)==4 and parts[2]=='get':
             age,tid=parts[:2]
             pid=parts[-1]
