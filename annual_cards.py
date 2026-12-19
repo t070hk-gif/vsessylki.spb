@@ -143,9 +143,18 @@ def build(stats, tours, games, end, target=INDEX, season=None):
 
 def load():
     global _cached,_stamp
-    stamp=INDEX.stat().st_mtime_ns
+    folders=sorted((BASE/'december_2026').glob('*/delivery.json'))
+    stamp=(INDEX.stat().st_mtime_ns,tuple((f.parent.name,f.stat().st_mtime_ns) for f in folders))
     if stamp!=_stamp:
         _cached=json.loads(INDEX.read_text(encoding='utf8'))
+        for f in folders:
+            try:
+                if json.loads(f.read_text()).get('status')!='sent':continue
+                age=f.parent.name
+                final=json.loads((f.parent/'draft.json').read_text(encoding='utf8'))
+                _cached['ages'][age]=dict(final['ages'][age],period=final['period'],final=True)
+            except (OSError,ValueError,KeyError):
+                continue
         _stamp=stamp
     return _cached
 
@@ -379,6 +388,7 @@ def screen(data, parts):
         return top+'Выберите год рождения для личной карточки или итогов турнира.',dict(inline_keyboard=rows)
     age=parts[0]
     db=ages[age]
+    if db.get('final'):top='<b>Итоги 2026</b>  ·  01.01–31.12.2026\n'
     if season and db.get('period'):
         top=f"<b>Сезон {season}</b>  ·  по {db['period']}\n"
     top+=f"{age} г.р.  ·  {html.escape(db['tour'])}\n"
@@ -410,7 +420,7 @@ def screen(data, parts):
 def deliver(bot,chat,data,age,tid,pid):
     try:
         db=data['ages'][age]
-        if db.get('period'):data=dict(data,period=db['period'])
+        if db.get('period'):data=dict(data,period=db['period'],final=db.get('final',False))
         if tid=='album':
             media=[]
             files={}

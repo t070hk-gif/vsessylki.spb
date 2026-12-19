@@ -255,7 +255,15 @@ def main():
     elif "--summary" in sys.argv:
         print("Отправлено" if send(day_summary()) else "Не удалось отправить")
     else:
-        check()
+        try:
+            check()
+        finally:
+            from zoneinfo import ZoneInfo
+            now = datetime.now(ZoneInfo("Europe/Moscow"))
+            if (2026, 12, 19) <= (now.year, now.month, now.day) < (2027, 2, 1):
+                with (BASE / "december_report.log").open("a", encoding="utf-8") as log:
+                    subprocess.run([sys.executable, "-u", str(BASE / "december_report.py"), "--live"],
+                                   stdout=log, stderr=subprocess.STDOUT, cwd=BASE)
 
 
 if __name__ == "__main__":
