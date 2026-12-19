@@ -1944,6 +1944,45 @@ def _sweep_unplaced(state: dict, group_id: int, unique_videos: dict, seen_ids: s
         save_state(state)
 
 
+def _club_announcement(v, fixtures, today):
+    """Only explicit club announcements, never recordings or highlights."""
+    from datetime import timedelta
+    club = {-27313226:'варяги', -110125126:'легион'}.get(v.get('owner_id'))
+    if not club or not (v.get('upcoming') or v.get('live_status')=='upcoming'):
+        return None
+    title = v.get('title') or ''
+    if any(w in title.lower() for w in team_matcher.REVIEW_WORDS):return None
+    ages = set(team_matcher.tokenize_title(title)[1])
+    if len(ages)!=1:return None
+    age=ages.pop()
+    stamp=v.get('date')
+    if not stamp:return None
+    uploaded=datetime.fromtimestamp(stamp).date()
+    if not 0 <= (today-uploaded).days <= 7:return None
+    explicit=team_matcher.extract_title_date(title,today.year)
+    base=datetime.strptime(explicit,'%d.%m.%Y').date() if explicit else uploaded
+    clock=re.search(r'\b(\d{1,2}:[0-5]\d)\b',title)
+    if not explicit and not clock:return None
+    teams=re.split(r'🆚|\bvs\.?\s+|\s+[-–—]\s+',title,flags=re.I)
+    if len(teams)!=2:return None
+    left=teams[0].split('🥅')[-1]
+    right=re.split(r'⏰|📍|\bначало\b',teams[1],flags=re.I)[0]
+    def clean(s):
+        return re.sub(r'\b\d{1,2}\.\d{1,2}(?:\.\d{4})?\b|\b20'+age+r'\b',' ',s).strip()
+    hits=[]
+    for delta in (range(-1,2) if explicit else range(8)):
+        day=base+timedelta(days=delta)
+        date=day.strftime('%d.%m.%Y')
+        key=build_match_key(date,clean(left),clean(right))
+        for fx in fixtures.get(date,[]):
+            if fx.get('age')!=age or fx['key']!=key:continue
+            if club not in (fx['team1'],fx['team2']):continue
+            if clock and clock[1].zfill(5)!=fx.get('time'):continue
+            hits.append((day,fx))
+    if len(hits)==1 and hits[0][0]>=today:return hits[0][1]
+    return None
+
+
 def check_groups_once(state: dict, access_token: str) -> None:
     # Сначала публикуем товарищеские игры, для которых наступил день матча
     # (были отложены раньше — см. process_pending_friendly_matches).
@@ -2144,6 +2183,18 @@ def check_groups_once(state: dict, access_token: str) -> None:
             sent_videos[vid_str] = {"group_key": new_group_key,
                                      "title": current_title, "description": current_description}
             save_state(state)
+
+        # Recheck upcoming streams even when the upload was already indexed.
+        if group_id in (27313226,110125126):
+            for v in unique_videos.values():
+                fx=_club_announcement(v,_get_fixtures(),datetime.now().date())
+                if not fx:continue
+                url=f"https://vk.com/video{v['owner_id']}_{v['id']}"
+                register_official_video(fx,url,v['title'])
+                if v['id'] not in seen_video_ids:
+                    seen_video_ids.add(v['id'])
+                    state[key]=sorted(seen_video_ids)
+                    save_state(state)
 
         # Страховка: видео, помеченные просмотренными, но никуда не попавшие.
         _sweep_unplaced(state, group_id, unique_videos, seen_video_ids)
