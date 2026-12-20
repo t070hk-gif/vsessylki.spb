@@ -30,6 +30,12 @@
     }
    }
   },
+  "2095423265": {
+   "kickoff": true,
+   "notify": "evening",
+   "on": true,
+   "subs": {}
+  },
   "394600519": {
    "kickoff": true,
    "notify": "evening",
