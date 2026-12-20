@@ -501,7 +501,7 @@ def draw_standings_image(title, by_group, out_path):
     group_label = ""
     if first_group and len(groups) == 1:
         g = str(first_group).strip()
-        group_label = g if g.lower().startswith("группа") else f"группа {g}"
+        group_label = g if g.lower().startswith(("группа", "за ")) else f"группа {g}"
     d.text((36 * S, y + 40 * S), "ТУРНИРНАЯ ТАБЛИЦА", font=fb(32), fill=AMBER, anchor="lm")
     d.text((W * S - 36 * S, y + 40 * S), "  ·  ".join(x for x in (group_label, f"на {_dt.now():%d.%m}") if x),
            font=fr(22), fill=MUTED, anchor="rm")
@@ -778,6 +778,42 @@ def _remember_logos(by_group):
         LOGO_MAP_FILE.write_text(json.dumps(logos, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def _active_standings(page):
+    """Placement pools and archived preliminary pools coexist on FHSPB."""
+    tables = []
+    end = 0
+    for match in _FHSPB_TABLE_RE.finditer(page):
+        section = page[end:match.start()]
+        end = match.end()
+        heads = re.findall(r"<h[46]\b[^>]*>(.*?)</h[46]>", section, re.S | re.I)
+        heading = _cell_text(heads[-1]).strip() if heads else ""
+        places = re.fullmatch(r"За\s+(\d+)\s*[-–—]\s*(\d+)\s+мест[ао]", heading, re.I)
+        group = re.fullmatch(r"Группа\s*([А-ЯA-Z0-9]+)", heading, re.I)
+        span = tuple(map(int, places.groups())) if places else None
+        tables.append((span, group[1] if group else None, _parse_fhspb_table(match[1])))
+    pools = sorted(((span, rows) for span, _, rows in tables if span), key=lambda x: x[0])
+    if not pools:
+        if not tables or any(not rows for _, _, rows in tables):
+            raise ValueError("Неполная таблица")
+        return [(None if len(tables)==1 else group or str(i), rows)
+                for i, (_, group, rows) in enumerate(tables, 1)]
+    teams = set()
+    result = []
+    last = 0
+    for (lo, hi), rows in pools:
+        names = {r["team"] for r in rows}
+        if (lo <= last or hi < lo or len(rows) != hi-lo+1 or
+                len(names) != len(rows) or teams.intersection(names)):
+            raise ValueError("Неполные или пересекающиеся группы за места")
+        last = hi
+        teams.update(names)
+        result.append((f"За {lo}–{hi}-е места", rows))
+    previous = {r["team"] for span, _, rows in tables if not span for r in rows}
+    if not previous.issubset(teams):
+        raise ValueError("В новом этапе отсутствуют команды")
+    return result
+
+
 def fhspb_pervenstvo_standings(age, spb_by_group):
     """Таблица Первенства с fhspb.ru. При любой проблеме возвращает
     исходные данные spb.fhr.ru (spb_by_group)."""
@@ -789,21 +825,14 @@ def fhspb_pervenstvo_standings(age, spb_by_group):
     try:
         for label, tid in config:
             page = fetch_with_retry(f"https://fhspb.ru/Standings?TournamentID={tid}")
-            found = list(_FHSPB_TABLE_RE.finditer(page))
-            for i, table_match in enumerate(found, 1):
-                rows = _parse_fhspb_table(table_match.group(1))
+            for sub, rows in _active_standings(page):
                 for r in rows:
                     r["logo_url"] = logos.get(_logo_key(r["team"]))
                     r["team"] = _fhspb_display_name(r["team"])
-                if len(found) == 1:
-                    key = label
-                else:
-                    # Несколько таблиц на странице — группы внутри турнира.
-                    # Название группы — ближайший заголовок перед таблицей.
-                    before = page[max(0, table_match.start() - 600):table_match.start()]
-                    names = re.findall(r"Группа\s*([А-ЯA-Z0-9]+)", before)
-                    sub = names[-1] if names else str(i)
-                    key = f"{label}{sub}" if label else sub
+                key = label if not sub else sub if not label else (
+                    f"Группа {label} · {sub}" if sub.startswith("За ") else f"{label}{sub}")
+                if key in result:
+                    raise ValueError(f"Повтор группы {key}")
                 result[key] = rows
     except Exception as e:
         print(f"[WARN] fhspb.ru: таблица {age} не получена ({e}) — берём spb.fhr.ru")
