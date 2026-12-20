@@ -1795,7 +1795,7 @@ def _results_image(state_key, banner_path, day_matches, spb_lookup, title, known
         return None, None
     fp = json.dumps(sorted((r["time"] or "", r["team1"], r["team2"], r["score"] or "",
                             r["goals1"], r["goals2"], r.get("goalie1", ""), r.get("goalie2", ""),
-                            str(r.get("penalty")), bool(r.get("live"))) + ((r["shots"],) if r.get("shots") else ()) for r in rows), ensure_ascii=False)
+                            str(r.get("penalty")), bool(r.get("live"))) + (("stack", r["shots"]) if r.get("shots") else ()) for r in rows), ensure_ascii=False)
     RESULTS_IMAGES_DIR.mkdir(exist_ok=True)
     out = RESULTS_IMAGES_DIR / (re.sub(r"[^0-9A-Za-z_.-]", "_", state_key) + ".png")
     if fp == known_fp and out.exists():

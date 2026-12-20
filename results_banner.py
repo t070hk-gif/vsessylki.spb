@@ -147,15 +147,13 @@ def _fit(draw, text, size, max_w):
 
 
 def _draw_match_stats(draw, match, cx, y, width):
-    parts = []
-    for field, label in (("penalty", "ШТРАФ"), ("shots", "БРОСКИ")):
+    for field, label in (("shots", "БРОСКИ"), ("penalty", "ШТРАФ")):
         if match.get(field):
             left, right = match[field]
-            parts.append(f"{label}  {left} : {right}")
-    if parts:
-        text = "   ·   ".join(parts)
-        font = _fit_font(draw, text, 17, width - 8 * S)
-        draw.text((cx, y), text, font=font, fill=DIM, anchor="mt")
+            text = f"{label}  {left} : {right}"
+            font = _fit_font(draw, text, 19, width - 8 * S)
+            draw.text((cx, y), text, font=font, fill=MUTED, anchor="mt")
+            y += 25 * S
 
 
 def render(banner_path, matches, date_label, group, title, out_path):
@@ -189,7 +187,7 @@ def render(banner_path, matches, date_label, group, title, out_path):
             g1 += [("goalie", line, i == 0 and bool(m.get("goalie1"))) for i, line in enumerate(k1)]
             g2 += [("goalie", line, i == 0 and bool(m.get("goalie2"))) for i, line in enumerate(k2)]
         extra = max(len(g1), len(g2))
-        room = extra * 28 + 24 if extra else (40 if m.get("penalty") or m.get("shots") else 0)   # место под штраф без голов
+        room = max(extra * 28 + 24 if extra else 0, 25 * (bool(m.get("shots")) + bool(m.get("penalty"))))   # место под штраф без голов
         rows.append((m, g1, g2, (144 + room) * S))
 
     top = 76 * S

@@ -353,7 +353,7 @@ def _announce_image(state_key, banner_path, day_matches, title, known_fp, live=F
         rows=[(r['time'], r['team1'], r['team2'], r.get('pred'), r.get('note'),
                ST.format_stat(r.get('s1')), ST.format_stat(r.get('s2')),
                r.get('h2h'), bool(r.get('live')), bool(r.get('started')),
-               r.get('score') or '', str(r.get('goals1') or ''), str(r.get('goals2') or '')) + ((r['shots'],) if r.get('shots') else ())
+               r.get('score') or '', str(r.get('goals1') or ''), str(r.get('goals2') or '')) + (('stack', r['shots']) if r.get('shots') else ())
               for r in rows],
     )
     fp = fp_obj['kind'] + ':' + hashlib.md5(

@@ -176,7 +176,7 @@ def _score_extras(d, m, width):
         g1 += [('goalie', line, i == 0 and bool(m.get('goalie1'))) for i, line in enumerate(k1)]
         g2 += [('goalie', line, i == 0 and bool(m.get('goalie2'))) for i, line in enumerate(k2)]
     extra = max(len(g1), len(g2))
-    room = extra * 28 + 24 if extra else (40 if m.get("penalty") or m.get("shots") else 0)
+    room = max(extra * 28 + 24 if extra else 0, 25 * (bool(m.get("shots")) + bool(m.get("penalty"))))
     return (144 + room) * S, g1, g2, col_w
 
 
