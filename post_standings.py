@@ -980,6 +980,26 @@ def _republish_table(entry, state_key, age, title):
     return True
 
 
+def _table_today():
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo("Europe/Moscow"))
+
+
+def _publication_day(age, slug, entry):
+    """Allow automatic creation only after results for this age and tournament."""
+    now = _table_today()
+    day = now.strftime("%d.%m.%Y")
+    if entry and entry.get("reposted_on") == day:
+        return None
+    scheduled, finished = _day_progress(age, slug, day)
+    if not scheduled or not finished:
+        return None
+    late = (now.hour, now.minute) >= (REPOST_FALLBACK_HOUR, REPOST_FALLBACK_MINUTE)
+    if finished < scheduled and not late:
+        return None
+    return day
+
+
 def _update_table(age, tournament_type, tournament_slug, year_id, state, dry_run):
     topic_id = TOPIC_IDS[age]
 
@@ -1020,6 +1040,12 @@ def _update_table(age, tournament_type, tournament_slug, year_id, state, dry_run
         existing["source"] = "spb" if (fell_back or tournament_slug == KUBOK_FEDERATION_SLUG) else "fhspb"
         save_state(state)
         return
+    publish_day = None
+    if not same_shape:
+        publish_day = _publication_day(age, tournament_slug, existing)
+        if not publish_day:
+            print(f"[INFO] {age}: новую таблицу откладываю до итогов игрового дня")
+            return False
     label = ("НОВАЯ ТАБЛИЦА" if existing is None else
              "ОБНОВЛЕНИЕ ТАБЛИЦЫ" if same_shape else "ТАБЛИЦА ПО ГРУППАМ")
     word = "группы" if 2 <= len(groups) <= 4 else "групп"
@@ -1050,15 +1076,19 @@ def _update_table(age, tournament_type, tournament_slug, year_id, state, dry_run
         except RuntimeError as e:
             if "message to edit not found" not in str(e):
                 raise
-            print("[INFO] Сообщение таблицы удалено — публикую заново")
+            publish_day = _publication_day(age, tournament_slug, existing)
+            if not publish_day:
+                print(f"[INFO] {age}: удалённую таблицу восстановлю после игр")
+                return False
 
+    if publish_day != _table_today().strftime("%d.%m.%Y"):
+        return
     # Новая таблица, смена вида (одна картинка <-> альбом) или удалённое сообщение
     ids = send_album(topic_id, paths, title) if album else [send_photo(topic_id, paths[0], caption=title)]
     pin_message(ids[0])
     entry = {"message_id": ids[0], "message_ids": ids, "fingerprint": fingerprint,
              "source": "spb" if (fell_back or tournament_slug == KUBOK_FEDERATION_SLUG) else "fhspb"}
-    if existing and existing.get("reposted_on"):
-        entry["reposted_on"] = existing["reposted_on"]
+    entry["reposted_on"] = publish_day
     state[state_key] = entry
     save_state(state)
     for old in old_ids:
@@ -1153,23 +1183,12 @@ def _retire_old_table(message_id):
 def _maybe_daily_repost(age, tournament_type, tournament_slug, year_id, state, dry_run, was_new):
     state_key = f"{tournament_slug}_{year_id}"
     entry = state.get(state_key)
-    now = datetime.now()
-    today = now.strftime("%d.%m.%Y")
-    if not entry or entry.get("reposted_on") == today:
+    if not entry or was_new or not _table_images(entry, state_key):
         return
-    if was_new:
-        entry["reposted_on"] = today     # таблицу и так только что опубликовали
-        save_state(state)
+    today = _publication_day(age, tournament_slug, entry)
+    if not today or today != _table_today().strftime("%d.%m.%Y"):
         return
-    if not _table_images(entry, state_key):
-        return
-    scheduled, finished = _day_progress(age, tournament_slug, today)
-    if not scheduled or not finished:
-        return
-    late = (now.hour, now.minute) >= (REPOST_FALLBACK_HOUR, REPOST_FALLBACK_MINUTE)
-    if finished < scheduled and not late:
-        return
-    print(f"\n[ПЕРЕПУБЛИКАЦИЯ ТАБЛИЦЫ] {age} г.р. {tournament_type}: сыграно {finished} из {scheduled}")
+    print(f"\n[ПЕРЕПУБЛИКАЦИЯ ТАБЛИЦЫ] {age} г.р. {tournament_type}: итоги игрового дня")
     if dry_run:
         print("  (dry-run — не отправлено)")
         return
@@ -1183,11 +1202,13 @@ _process_tournament_single_post = _update_table
 
 def process_tournament(age, tournament_type, tournament_slug, year_id, state, dry_run):
     """Обычное обновление таблицы + перепубликация в конце игрового дня."""
-    was_new = f"{tournament_slug}_{year_id}" not in state
     key = f"{tournament_slug}_{year_id}"
-    _process_tournament_single_post(age, tournament_type, tournament_slug, year_id, state, dry_run)
+    was_new = key not in state
+    updated = _process_tournament_single_post(age, tournament_type, tournament_slug, year_id, state, dry_run)
     if key in state and _countdown_day():
         _refresh_countdown(state[key], key, format_standings_title(age, tournament_type), state, dry_run)
+    if updated is False:
+        return
     try:
         _maybe_daily_repost(age, tournament_type, tournament_slug, year_id, state, dry_run, was_new)
     except Exception as e:
