@@ -176,7 +176,7 @@ def _score_extras(d, m, width):
         g1 += [('goalie', line, i == 0 and bool(m.get('goalie1'))) for i, line in enumerate(k1)]
         g2 += [('goalie', line, i == 0 and bool(m.get('goalie2'))) for i, line in enumerate(k2)]
     extra = max(len(g1), len(g2))
-    room = extra * 28 + 24 if extra else (40 if m.get('penalty') else 0)
+    room = extra * 28 + 24 if extra else (40 if m.get("penalty") or m.get("shots") else 0)
     return (144 + room) * S, g1, g2, col_w
 
 
@@ -374,9 +374,7 @@ def _draw_score_row(img, d, gdraw, lit, m, y, rh, g1, g2, col_w, width, cx, plat
            fill=TEXT if (win1 or not final) else MUTED, anchor='rm')
     d.text((rx + lg + 18 * S, mid), t2, font=_fit(d, t2, 30, name_max),
            fill=TEXT if (win2 or not final) else MUTED, anchor='lm')
-    if m.get('penalty'):
-        p1, p2 = m['penalty']
-        d.text((cx, py0 + plate_h + 14 * S), f"ШТРАФ  {p1} : {p2}", font=_font(False, 17), fill=DIM, anchor='mt')
+    rb._draw_match_stats(d, m, cx, py0 + plate_h + 14 * S, plate_w)
     gy = py0 + plate_h + 22 * S
     label_font = _font(True, 15)
     label_w = d.textlength('ВРАТАРЬ  ', font=label_font)

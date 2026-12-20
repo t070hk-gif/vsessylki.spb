@@ -1697,6 +1697,15 @@ def _protocol_summary(game_id, expected_goals, url=None):
 
 
 def _protocol_extras(m, spb_lookup, score):
+    import match_shots
+    out = _spb_extras(m, spb_lookup, score)
+    shots = match_shots.lookup(m) if score else None
+    if shots:
+        out["shots"] = shots
+    return out
+
+
+def _spb_extras(m, spb_lookup, score):
     """Вратари, штрафное время и (запасной вариант) голы — для строки баннера."""
     sc = results_banner.split_score(score) if results_banner else None
     sm = (spb_lookup or {}).get(build_match_key(plain_date(m["date"]), m["team1"], m["team2"]))
@@ -1786,7 +1795,7 @@ def _results_image(state_key, banner_path, day_matches, spb_lookup, title, known
         return None, None
     fp = json.dumps(sorted((r["time"] or "", r["team1"], r["team2"], r["score"] or "",
                             r["goals1"], r["goals2"], r.get("goalie1", ""), r.get("goalie2", ""),
-                            str(r.get("penalty")), bool(r.get("live"))) for r in rows), ensure_ascii=False)
+                            str(r.get("penalty")), bool(r.get("live"))) + ((r["shots"],) if r.get("shots") else ()) for r in rows), ensure_ascii=False)
     RESULTS_IMAGES_DIR.mkdir(exist_ok=True)
     out = RESULTS_IMAGES_DIR / (re.sub(r"[^0-9A-Za-z_.-]", "_", state_key) + ".png")
     if fp == known_fp and out.exists():
@@ -2322,6 +2331,13 @@ def main() -> None:
 
 def _run(args) -> None:
     dry_run = not args.live
+    if not dry_run and LIVE_SNAPSHOT_FILE.exists():
+        import subprocess
+        try:
+            subprocess.Popen([sys.executable, str(Path(__file__).with_name("match_shots.py"))],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, close_fds=True)
+        except OSError as exc:
+            print("[WARN] Броски:", type(exc).__name__)
     state = load_state()
     video_index = load_video_index()
     try:                                       # YouTube-каналы: не чаще раза в 10 минут

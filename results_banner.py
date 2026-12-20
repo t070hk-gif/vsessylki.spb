@@ -146,6 +146,18 @@ def _fit(draw, text, size, max_w):
     return _font(True, size)
 
 
+def _draw_match_stats(draw, match, cx, y, width):
+    parts = []
+    for field, label in (("penalty", "ШТРАФ"), ("shots", "БРОСКИ")):
+        if match.get(field):
+            left, right = match[field]
+            parts.append(f"{label}  {left} : {right}")
+    if parts:
+        text = "   ·   ".join(parts)
+        font = _fit_font(draw, text, 17, width - 8 * S)
+        draw.text((cx, y), text, font=font, fill=DIM, anchor="mt")
+
+
 def render(banner_path, matches, date_label, group, title, out_path):
     """Рисует баннер с результатами и сохраняет в out_path."""
     width = W * S
@@ -177,7 +189,7 @@ def render(banner_path, matches, date_label, group, title, out_path):
             g1 += [("goalie", line, i == 0 and bool(m.get("goalie1"))) for i, line in enumerate(k1)]
             g2 += [("goalie", line, i == 0 and bool(m.get("goalie2"))) for i, line in enumerate(k2)]
         extra = max(len(g1), len(g2))
-        room = extra * 28 + 24 if extra else (40 if m.get("penalty") else 0)   # место под штраф без голов
+        room = extra * 28 + 24 if extra else (40 if m.get("penalty") or m.get("shots") else 0)   # место под штраф без голов
         rows.append((m, g1, g2, (144 + room) * S))
 
     top = 76 * S
@@ -247,9 +259,7 @@ def render(banner_path, matches, date_label, group, title, out_path):
         d.text((rx + lg + 18 * S, mid), t2, font=_fit(d, t2, 30, name_max),
                fill=TEXT if (win2 or not final) else MUTED, anchor="lm")
 
-        if m.get("penalty"):
-            p1, p2 = m["penalty"]
-            d.text((cx, py0 + plate_h + 14 * S), f"ШТРАФ  {p1} : {p2}", font=_font(False, 17), fill=DIM, anchor="mt")
+        _draw_match_stats(d, m, cx, py0 + plate_h + 14 * S, plate_w)
         gy = py0 + plate_h + 22 * S
         label_font = _font(True, 15)
         label_w = d.textlength("ВРАТАРЬ  ", font=label_font)
