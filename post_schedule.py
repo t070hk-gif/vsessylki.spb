@@ -1166,6 +1166,9 @@ def _publish_once(key, topic, picture, caption, fp, banner, title):
         pending.write_text(f"{key} {mid}", encoding="utf-8")
         latest[key] = dict(message_id=mid, caption=caption, image_fp=fp,
                            style=BANNER_STYLE, banner=str(banner), title=title)
+        if _FESTIVE_DAY:
+            import latest_countdown as counter
+            latest[key]["countdown_on"] = counter.today().isoformat()
         _atomic_json(STATE_FILE, latest)
         pending.unlink()
         return True
@@ -1845,14 +1848,24 @@ def edit_media(message_id, image_path, caption, topic_id=None):
 _FESTIVE_DAY = False          # текущий пост — праздничный: вместо картинки ролик
 
 
-def _festive_mp4(image_path):
+def _festive_mp4(image_path, message_id=None):
     """Ролик из готовой картинки: мигающая гирлянда и падающий снег по шапке."""
     import festive
     from PIL import Image as _Img
     src = Path(str(image_path))
     RESULTS_IMAGES_DIR.mkdir(exist_ok=True)
     out = RESULTS_IMAGES_DIR / f"{src.stem}_ny.mp4"
-    festive.animate(_Img.open(src), str(out))
+    import latest_countdown as counter
+    day = counter.today()
+    if message_id is not None:
+        state = load_state()
+        active = counter.latest(state, counter.topics(sys.modules[__name__]))
+        for key, row in state.items():
+            if row.get("message_id") == message_id and key not in active:
+                day = datetime.strptime(key[-10:], "%d.%m.%Y").date()
+                break
+    with _Img.open(src) as still:
+        festive.animate(still, str(out), date_label=day.strftime("%d.%m.%Y"))
     return out
 
 
@@ -1893,7 +1906,7 @@ def send_photo(topic_id, banner_path, caption):
 def edit_media(message_id, image_path, caption, topic_id=None):
     if _FESTIVE_DAY:
         try:
-            mp4 = _festive_mp4(image_path)
+            mp4 = _festive_mp4(image_path, message_id)
             media = json.dumps({"type": "animation", "media": "attach://anim", "caption": caption,
                                 "parse_mode": "HTML"}, ensure_ascii=False)
             payload = {"chat_id": TG_CHAT_ID, "message_id": message_id, "media": media}

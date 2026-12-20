@@ -260,6 +260,10 @@ def main():
         finally:
             from zoneinfo import ZoneInfo
             now = datetime.now(ZoneInfo("Europe/Moscow"))
+            if now.month in (12, 1):
+                with (BASE / "latest_countdown.log").open("a", encoding="utf-8") as log:
+                    subprocess.Popen([sys.executable, "-u", str(BASE / "latest_countdown.py")],
+                                     stdout=log, stderr=subprocess.STDOUT, cwd=BASE, close_fds=True)
             if (2026, 12, 19) <= (now.year, now.month, now.day) < (2027, 2, 1):
                 with (BASE / "december_report.log").open("a", encoding="utf-8") as log:
                     subprocess.run([sys.executable, "-u", str(BASE / "december_report.py"), "--live"],
