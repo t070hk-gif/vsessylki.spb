@@ -1471,7 +1471,8 @@ def season_banner(path, date_label=None):
             d = _date_from_still(type("S", (), {"filename": str(path)})(), date_label) or date.today()
         if not in_season(d or date.today()) or not path.exists():
             return path
-        out = NY_DIR / path.name
+        # Include the target date: a cached header contains a rendered countdown.
+        out = NY_DIR / (d.isoformat() + "_" + path.name)
         if not out.exists() or out.stat().st_mtime < path.stat().st_mtime:
             NY_DIR.mkdir(exist_ok=True)
             src = Image.open(path)

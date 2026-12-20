@@ -356,6 +356,39 @@ def _get_logo_image(team_name, logo_url):
     return logo
 
 
+def _countdown_day():
+    from zoneinfo import ZoneInfo
+    today = datetime.now(ZoneInfo("Europe/Moscow")).date()
+    return today.isoformat() if today.month == 12 else None
+
+
+def _refresh_countdown(entry, state_key, title, state, dry_run):
+    """Reuse the last verified rows if the source is down. Never repost stale media."""
+    import festive
+    day = _countdown_day()
+    fp = json.loads(entry.get("fingerprint") or "{}")
+    if not day or fp.get("countdown_day") == day or dry_run:
+        return
+    paths = _table_images(entry, state_key)
+    if not paths or not all(_table_raw_path(p).exists() for p in paths):
+        raise RuntimeError("Нет исходных изображений таблицы")
+    ids = entry.get("message_ids") or [entry["message_id"]]
+    for i, (mid, path) in enumerate(zip(ids, paths)):
+        raw = _table_raw_path(path)
+        with Image.open(raw) as image:
+            photo = festive.overlay(image.convert("RGB"), date=datetime.fromisoformat(day).date())
+            tmp = path.with_suffix(".countdown.png")
+            photo.save(tmp)
+            tmp.replace(path)
+            header_h = round(image.width * 260 / 1200)
+        if _festive_anim_on():
+            _build_table_mp4(raw, _table_mp4_path(path), header_h)
+        edit_photo(mid, path, caption=title if i == 0 else "")
+    fp["countdown_day"] = day
+    entry["fingerprint"] = json.dumps(fp, ensure_ascii=False, sort_keys=True)
+    save_state(state)
+
+
 def _festive_now():
     try:
         import festive
@@ -445,7 +478,7 @@ def draw_standings_image(title, by_group, out_path):
     fest_banner = banner
     try:
         import festive
-        fest_banner = festive.season_banner(banner)       # в праздники — с гирляндой
+        fest_banner = festive.season_banner(banner, datetime.now().strftime("%d.%m.%Y"))       # в праздники — с гирляндой
     except Exception:
         pass
     # В сезон с роликом шапку рисуем «голой» (иначе двойная гирлянда): гирлянду даёт
@@ -904,6 +937,8 @@ def _visible_standings(by_group):
 def _republish_table(entry, state_key, age, title):
     """Публикует таблицу заново (альбом или фото), закрепляет, убирает старые сообщения."""
     paths = _table_images(entry, state_key)
+    if _countdown_day() and json.loads(entry.get("fingerprint") or "{}").get("countdown_day") != _countdown_day():
+        return False
     if not paths:
         return False
     old_ids = entry.get("message_ids") or [entry["message_id"]]
@@ -939,6 +974,7 @@ def _update_table(age, tournament_type, tournament_slug, year_id, state, dry_run
     state_key = f"{tournament_slug}_{year_id}"
     fingerprint = json.dumps({"visible": _visible_standings(by_group), "overrides": NAME_DISPLAY_OVERRIDES,
                               "local_logos": LOCAL_LOGO_OVERRIDES, "festive": _festive_now(),
+                              **({"countdown_day": _countdown_day()} if _countdown_day() else {}),
                               **({"festive_anim": 1} if _festive_anim_on() else {})},
                              ensure_ascii=False, sort_keys=True)
 
@@ -950,7 +986,7 @@ def _update_table(age, tournament_type, tournament_slug, year_id, state, dry_run
 
     if same_shape and existing.get("fingerprint") == fingerprint:
         return
-    if same_shape and str(existing.get("fingerprint", "")).startswith('{"data"'):
+    if same_shape and not _countdown_day() and str(existing.get("fingerprint", "")).startswith('{"data"'):
         existing["fingerprint"] = fingerprint          # переход на новый отпечаток — без перерисовки
         existing["source"] = "spb" if (fell_back or tournament_slug == KUBOK_FEDERATION_SLUG) else "fhspb"
         save_state(state)
@@ -1119,7 +1155,10 @@ _process_tournament_single_post = _update_table
 def process_tournament(age, tournament_type, tournament_slug, year_id, state, dry_run):
     """Обычное обновление таблицы + перепубликация в конце игрового дня."""
     was_new = f"{tournament_slug}_{year_id}" not in state
+    key = f"{tournament_slug}_{year_id}"
     _process_tournament_single_post(age, tournament_type, tournament_slug, year_id, state, dry_run)
+    if key in state and _countdown_day():
+        _refresh_countdown(state[key], key, format_standings_title(age, tournament_type), state, dry_run)
     try:
         _maybe_daily_repost(age, tournament_type, tournament_slug, year_id, state, dry_run, was_new)
     except Exception as e:
