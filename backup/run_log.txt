@@ -65141,3 +65141,6 @@
 20.12 21:40:00 запуск health_check.py
 20.12 21:40:00 запуск post_schedule.py
 20.12 21:40:00 запуск live_watcher.py
+20.12 21:41:01 запуск live_watcher.py
+20.12 21:42:01 запуск post_schedule.py
+20.12 21:42:01 запуск live_watcher.py
