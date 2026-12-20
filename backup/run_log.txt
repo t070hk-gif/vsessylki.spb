@@ -65290,3 +65290,7 @@
 20.12 23:08:01 запуск post_schedule.py
 20.12 23:08:01 запуск live_watcher.py
 20.12 23:09:00 запуск live_watcher.py
+20.12 23:10:00 запуск post_schedule.py
+20.12 23:10:00 запуск post_standings.py
+20.12 23:10:00 запуск health_check.py
+20.12 23:10:00 запуск live_watcher.py
