@@ -307,6 +307,22 @@ def collect(date_to):
                 tour_of[age] = tour if season == "cur" or age not in tour_of else tour_of[age]
                 print(f"   {age} {season} {label}: {n} матчей")
                 annual_cards.store(CACHE_FILE, cache)
+    if date_to.year==2026:
+        import fh_year
+        primary=fh_year.refresh(tour_of)
+        stats={}
+        for age in tour_of:
+            games_of[age]=fh_year.convert(age,games_of.get(age,[]),date_to,primary)
+            for x in games_of[age]:
+                column=PREV_LABEL if x['date'].month<7 else 'сен–дек'
+                col=stats.setdefault(age,{}).setdefault(column,{k:0 for k,_ in METRICS})
+                a,b,suffix,info=x['a'],x['b'],x['suffix'],x['info']
+                col['games']+=1
+                col['goals']+=a+b-int(suffix=='ПБ')
+                col['pim']+=info['pim']
+                col['ot']+=suffix=='ОТ'
+                col['so']+=suffix=='ПБ'
+                col['shutouts']+=min(a,b)==0 and suffix!='ПБ'
     return stats, tour_of, games_of
 
 

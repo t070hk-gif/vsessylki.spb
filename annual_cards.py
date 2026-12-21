@@ -105,6 +105,7 @@ def build(stats, tours, games, end, target=INDEX, season=None):
     import year_stats as ys
     data = dict(period=end.strftime('%d.%m.%Y'), ages={})
     if season:data["season"]=season
+    elif games and all(x.get('source') for xs in games.values() for x in xs):data['source']='fhspb' 
     for age, rows in games.items():
         teams={}
         seen=set()
@@ -143,7 +144,7 @@ def build(stats, tours, games, end, target=INDEX, season=None):
                     team['played']+=1
                     team['gf']+=u-int(pb and u>v)
                     team['ga']+=v-int(pb and v>u)
-                    if info.get('penalty_sides') and (any(info.get('keepers',{}).values()) or info.get('scorers')):
+                    if info.get('penalty_sides') and (any(info.get('keepers',{}).values()) or info.get('scorers') or info.get('box')):
                         team['pim']+=info['penalty_sides'][idx]
                         team['protocols']+=1
                 def person(raw,role):
@@ -164,7 +165,7 @@ def build(stats, tours, games, end, target=INDEX, season=None):
                     if secs==0:continue
                     clean=v==0 and not pb
                     player['rows'].append([dt,names[1-idx],f'{u}:{v}',gid,s,secs,
-                                           int(clean and len(keep)==1),int(clean and len(keep)>1)])
+                                           int(clean and len(keep)==1),int(clean and len(keep)>1)]+info.get('goalie_stats',{}).get(s,{}).get(n,[None,None]))
                 counts=defaultdict(lambda:[0,0])
                 for kind,stat in enumerate(['scorers','assists']):
                     for n,t in info.get(stat,[]):
@@ -183,10 +184,16 @@ def build(stats, tours, games, end, target=INDEX, season=None):
         span=' — '.join(datetime.fromisoformat(x).strftime('%d.%m.%Y') for x in (min(dates),max(dates)))
         data['ages'][age]=dict(span=span,teams=teams,total=totals,months=months,best=best,richest=max(highlights,key=lambda h:(h[1],-h[0])),close=close,tour=tours[age])
     if not data['ages']:raise ValueError('нет данных')
+    if data.get('source')=='fhspb':
+        for age,db in data['ages'].items():
+            db['sources']=Counter(x['source'] for x in games[age])
+            if db['total']['games']!=len(games[age]) or not db['sources']['fhspb']:
+                raise ValueError('Ошибка проверки матчей '+age)
     if target.exists():
         prev=json.loads(target.read_text())
         if datetime.strptime(prev['period'],'%d.%m.%Y').date()>end.date():return
         for age,old in prev['ages'].items():
+            if data.get('source')=='fhspb' and prev.get('source')!='fhspb' and age in data['ages']:continue
             if age not in data['ages'] or data['ages'][age]['total']['games'] < old['total']['games']:
                 raise ValueError('неполный календарь '+age)
     store(target,data)
@@ -203,12 +210,27 @@ def load():
             try:
                 if json.loads(f.read_text()).get('status')!='sent':continue
                 age=f.parent.name
+                if _cached.get('source')=='fhspb':
+                    draft=json.loads((f.parent/'draft.json').read_text(encoding='utf8'))
+                    if draft.get('source')=='fhspb' and draft['ages'][age]['total']['games']>_cached['ages'][age]['total']['games']:
+                        _cached['ages'][age]=draft['ages'][age]
+                        _cached['ages'][age].update(final=True,period=draft['ages'][age]['span'][-10:])
+                        continue
+                    _cached['ages'][age].update(final=True,period=_cached['period'])
+                    continue
                 final=json.loads((f.parent/'draft.json').read_text(encoding='utf8'))
                 _cached['ages'][age]=dict(final['ages'][age],period=final['period'],final=True)
             except (OSError,ValueError,KeyError):
                 continue
         _stamp=stamp
     return _cached
+
+
+def goalie_totals(rows):
+    if not rows or any(len(r)<10 or None in r[8:10] for r in rows):return '—','—'
+    shots=sum(r[8] for r in rows)
+    goals=sum(r[9] for r in rows)
+    return shots, (f'{100*(shots-goals)/shots:.2f}'.replace('.',',') if shots else '—')
 
 
 def goalie_seconds(rows,name):
@@ -246,6 +268,11 @@ def short(d):
     return d[8:10]+'.'+d[5:7]
 
 
+def source_label(db):
+    if 'sources' not in db:return 'spb.fhr.ru'
+    return 'fhspb.ru + spb.fhr.ru' if db['sources'].get('spb') else 'fhspb.ru'
+
+
 def render(data,age,team=None,player=None,page=1):
     import year_stats as ys
     from PIL import Image,ImageDraw,ImageFont
@@ -280,7 +307,7 @@ def render(data,age,team=None,player=None,page=1):
      txt(1146,338,db['span'] if season else '01.01.2026  —  '+data['period'],28,mut,'rm')
      txt(52,418,title,72,mx=1090 if i else 900)
      box(52,1410,1096,2,line,r=0)
-     txt(54,1455,'ВСЕССЫЛКИ.СПБ',29);txt(600,1455,'ПО ПРОТОКОЛАМ    /    spb.fhr.ru' if data.get('final') else 'ПРЕДВАРИТЕЛЬНО    /    spb.fhr.ru',23,mut,'mm')
+     txt(54,1455,'ВСЕССЫЛКИ.СПБ',29);txt(600,1455,('ПО ПРОТОКОЛАМ' if data.get('final') else 'ПРЕДВАРИТЕЛЬНО')+'    /    '+source_label(db),23,mut,'mm')
      txt(1146,1455,f'{i:02}   /   {PAGES:02}' if i else ('ВРАТАРЬ' if player['role']=='g' else 'ИГРОК'),30,gold,'rm')
     def draw_logo(n,x,y,size):
         import post_standings as st
@@ -319,8 +346,11 @@ def render(data,age,team=None,player=None,page=1):
         if goalie:
             solo=[r for r in rows if r[6]]
             shared=sum(r[7] for r in rows)
+            known=[r for r in rows if len(r)>=10 and None not in r[8:10]]
+            shots,percentage=goalie_totals(known)
+            coverage=f'Броски и процент отражённых — по {len(known)} из {len(rows)} матчей.' if known else 'Прочерк означает, что подтверждённых данных нет.'
             tiles([(len(solo),matches(len(solo))+' на ноль'),(len(rows),matches(len(rows))+' в протоколах'),(shared,form(shared,'общий сухой матч','общих сухих матча','общих сухих матчей')),
-                   (goalie_seconds(rows,player['name']),'Время, мин:сек'),('—','Броски в створ'),('—','Отражено, %')],548,156)
+                   (goalie_seconds(rows,player['name']),'Время, мин:сек'),(shots,'Броски в створ'),(percentage,'Отражено, %')],548,156)
             txt(54,894,'Матчи на ноль' if solo else 'Последние матчи',41)
             txt(1140,894,'СОПЕРНИК   /   СЧЁТ КОМАНДЫ',26,mut,'rm')
             for j,r in enumerate((solo or rows)[-5:]):
@@ -330,7 +360,7 @@ def render(data,age,team=None,player=None,page=1):
                 txt(243,y+30,r[1],34,mx=705)
                 txt(1105,y+30,r[2],38,gold,'rm')
             txt(54,1305,'Совместные сухие матчи учитываются отдельно.',30,green)
-            txt(54,1361,'Время по заменам. Прочерк означает, что подтверждённых данных нет.',30,mut)
+            txt(54,1361,coverage,30,mut)
         else:
             goals=sum(r[2] for r in rows)
             passes=sum(r[3] for r in rows)
@@ -524,7 +554,8 @@ def deliver(bot,chat,data,age,tid,pid):
             team=db['teams'][tid]
             p=team['players'][pid]
             photo=render(data,age,team,p)
-            caption=f"{display(p['name'])} • {team['name']} • {age} г.р.\nПо доступным протоколам spb.fhr.ru до {data['period']} включительно."
+            caption=f"{display(p['name'])} • {team['name']} • {age} г.р.\nПо доступным протоколам {source_label(db)} до {data['period']} включительно."
+            if db.get('sources',{}).get('missing'):caption+="\nЧасть протоколов пока недоступна."
             if data.get("season"):caption="Сезон "+data["season"]+"\n"+caption
             bot.tg.call('sendPhoto',dict(chat_id=chat,caption=caption),
                         files={'photo':('stats.png',photo,'image/png')},timeout=60)

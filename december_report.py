@@ -68,7 +68,7 @@ def make_data(age,seed,rows,cache,session,tour,folder):
     games=[]
     for k,rec in seed['spring'].items():
         assert rec['date'].startswith('2026-')
-        games.append(dict(rec,gid=k,info=cache[k]))
+        games.append(dict(rec,gid=k,info=cache.get(k,{})))
     fetched=folder/'checked.json'
     verified=ss.read(fetched)
     for k,g in rows.items():
@@ -82,7 +82,7 @@ def make_data(age,seed,rows,cache,session,tour,folder):
             signature=[ys.DETAILS_VERSION,g['date'],score,g['team1'],g['team2']]
             if verified.get(k,{}).get('signature')!=signature:
                 info=protocol(session,k,g)
-                if info is None:return None
+                if info is None:continue
                 verified[k]=dict(signature=signature,info=info)
                 cards.store(fetched,verified)
                 time.sleep(.25)
@@ -91,6 +91,11 @@ def make_data(age,seed,rows,cache,session,tour,folder):
             info=cache[k]
         suffix=ys.result_suffix(score)
         games.append(dict(gid=k,date=dt,time=g['time'],team1=g['team1'],team2=g['team2'],a=a,b=b,suffix=suffix,info=info))
+    import fh_year
+    primary=fh_year.refresh({age})
+    games=fh_year.convert(age,games,datetime(2026,12,31),primary)
+    if not games or max(x['date'].date() for x in games)<max(day(r) for r in rows.values() if day(r).year==2026):return None
+    if not games or any(x['source']=='missing' for x in games):return None
     data=cards.build({}, {age:tour},{age:games},datetime(2026,12,31),folder/'draft.json')
     if not data or data['ages'][age]['total']['games']!=len(games):raise ValueError('Неполный набор игр')
     data['final']=True
