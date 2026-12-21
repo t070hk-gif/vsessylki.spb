@@ -66865,3 +66865,4 @@
 22.12 00:00:00 запуск health_check.py
 22.12 00:00:00 запуск post_standings.py
 22.12 00:00:00 запуск live_watcher.py
+22.12 00:01:00 запуск live_watcher.py
