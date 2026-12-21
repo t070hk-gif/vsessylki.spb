@@ -96,6 +96,8 @@ def make_data(age,seed,rows,cache,session,tour,folder):
     games=fh_year.convert(age,games,datetime(2026,12,31),primary)
     if not games or max(x['date'].date() for x in games)<max(day(r) for r in rows.values() if day(r).year==2026):return None
     if not games or any(x['source']=='missing' for x in games):return None
+    import annual_groups
+    annual_groups.split(age,games,primary,tour,folder)
     data=cards.build({}, {age:tour},{age:games},datetime(2026,12,31),folder/'draft.json')
     if not data or data['ages'][age]['total']['games']!=len(games):raise ValueError('Неполный набор игр')
     data['final']=True
@@ -113,11 +115,8 @@ def publish(age,data,marker,post=None):
         tag=f'card{i}'
         files[tag]=(tag+'.png',cards.render(data,age,page=i),'image/png')
         media.append(dict(type='photo',media='attach://'+tag))
-    q=data['ages'][age]['total']
-    media[0]['caption']=(f"🏒 Итоги 2026 года • {age} г.р.\n"
-        f"Матчей — {q['games']}, шайб — {q['goals']}.\n"
-        "В альбоме — команды, бомбардиры, снайперы, ассистенты, вратари, рекорды и календарь за январь–декабрь.\n\n"
-        "📊 Получить личную статистику в боте\nhttps://t.me/HockeySPBSchedule_Bot?start=stats")
+    import annual_groups
+    media[0]['caption']=annual_groups.caption(data,age)
     payload=dict(chat_id=ys.TG_CHAT_ID,message_thread_id=topic,media=json.dumps(media,ensure_ascii=False))
     with marker.open('x') as out:
         json.dump(dict(status='pending',topic=topic,time=datetime.now(MSK).isoformat()),out)
@@ -182,7 +181,18 @@ def run(today=None,preview=False):
                     if not data or preview:continue
                     # Re-read after the protocol fetch in case a fixture changed.
                     if ss.calendar(ys,session,t,age)!=rows:continue
-                    if publish(age,data,marker):print('Итоги отправлены',age)
+                    parts={}
+                    for part in ('А','Б','all'):
+                        path=folder/('group_'+part+'.json')
+                        if not path.exists():continue
+                        receipt=folder/('delivery_'+part+'.json')
+                        if not receipt.exists():publish(age,ss.read(path),receipt)
+                        parts[part]=ss.read(receipt)
+                        if parts[part]['status']!='sent':break
+                        time.sleep(4)
+                    if parts and all(v['status']=='sent' for v in parts.values()):
+                        cards.store(marker,dict(status='sent',topic=ys.ps.TOPIC_IDS[age],groups=parts,ids=[i for v in parts.values() for i in v['ids']]))
+                        print('Итоги отправлены',age)
                 except Exception as e:
                     print('Итоги отложены',age,type(e).__name__)
 

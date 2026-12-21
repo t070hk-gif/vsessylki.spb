@@ -303,8 +303,9 @@ def render(data,age,team=None,player=None,page=1):
      nonlocal im,d
      im=Image.new('RGB',(W*D,H*D),bg);d=ImageDraw.Draw(im);im.paste(head)
      if season:eyebrow=('ИТОГИ' if i else eyebrow)+'  •  СЕЗОН '+season
-     txt(54,338,eyebrow,30,gold)
-     txt(1146,338,db['span'] if season else '01.01.2026  —  '+data['period'],28,mut,'rm')
+     if data.get('division'):eyebrow+='   •   '+data['division'].upper()
+     txt(54,338,eyebrow,30,gold,mx=710)
+     txt(1146,338,db['span'] if season or data.get('division') else '01.01.2026  —  '+data['period'],28,mut,'rm')
      txt(52,418,title,72,mx=1090 if i else 900)
      box(52,1410,1096,2,line,r=0)
      txt(54,1455,'ВСЕССЫЛКИ.СПБ',29);txt(600,1455,('ПО ПРОТОКОЛАМ' if data.get('final') else 'ПРЕДВАРИТЕЛЬНО')+'    /    '+source_label(db),23,mut,'mm')
