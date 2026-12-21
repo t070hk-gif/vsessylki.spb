@@ -52,6 +52,12 @@
    "on": true,
    "subs": {}
   },
+  "5168165795": {
+   "kickoff": true,
+   "notify": "evening",
+   "on": true,
+   "subs": {}
+  },
   "533656849": {
    "draft": {
     "age": "2015",
