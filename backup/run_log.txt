@@ -66355,3 +66355,5 @@
 21.12 19:00:00 запуск post_standings.py
 21.12 19:00:00 запуск post_schedule.py
 21.12 19:01:00 запуск live_watcher.py
+21.12 19:02:00 запуск post_schedule.py
+21.12 19:02:00 запуск live_watcher.py
