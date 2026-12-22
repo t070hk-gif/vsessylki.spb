@@ -67813,3 +67813,4 @@
 22.12 22:50:01 запуск post_standings.py
 22.12 22:50:01 запуск health_check.py
 22.12 22:50:01 запуск live_watcher.py
+22.12 22:51:00 запуск live_watcher.py
