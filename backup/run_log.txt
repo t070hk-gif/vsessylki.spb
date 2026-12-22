@@ -66907,3 +66907,5 @@
 22.12 07:46:00 запуск post_schedule.py
 22.12 07:46:00 запуск live_watcher.py
 22.12 07:47:00 запуск live_watcher.py
+22.12 07:48:00 запуск live_watcher.py
+22.12 07:48:00 запуск post_schedule.py
