@@ -67579,3 +67579,4 @@
 22.12 15:30:01 запуск post_schedule.py
 22.12 15:30:01 запуск health_check.py
 22.12 15:30:01 запуск live_watcher.py
+22.12 15:31:00 запуск live_watcher.py
