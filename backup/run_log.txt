@@ -67425,3 +67425,4 @@
 22.12 13:57:00 запуск live_watcher.py
 22.12 13:58:01 запуск live_watcher.py
 22.12 13:58:01 запуск post_schedule.py
+22.12 13:59:00 запуск live_watcher.py
