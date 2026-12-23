@@ -68620,3 +68620,5 @@
 23.12 14:16:01 запуск post_schedule.py
 23.12 14:16:01 запуск live_watcher.py
 23.12 14:17:00 запуск live_watcher.py
+23.12 14:18:00 запуск live_watcher.py
+23.12 14:18:00 запуск post_schedule.py
