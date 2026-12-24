@@ -70071,3 +70071,6 @@
 24.12 12:40:00 запуск post_schedule.py
 24.12 12:40:00 запуск live_watcher.py
 24.12 12:41:00 запуск live_watcher.py
+24.12 12:42:00 запуск post_schedule.py
+24.12 12:42:00 запуск live_watcher.py
+24.12 13:09:00 пропуск live_watcher.py: синхронизация 1619 с назад
