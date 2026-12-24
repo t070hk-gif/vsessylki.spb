@@ -70238,3 +70238,4 @@
 24.12 15:00:00 запуск post_schedule.py
 24.12 15:00:00 запуск post_standings.py
 24.12 15:00:00 запуск live_watcher.py
+24.12 15:01:00 запуск live_watcher.py
