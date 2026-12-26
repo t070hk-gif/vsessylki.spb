@@ -203,7 +203,8 @@ def build(stats, tours, games, end, target=INDEX, season=None):
 def load():
     global _cached,_stamp
     folders=sorted((BASE/'december_2026').glob('*/delivery.json'))
-    stamp=(INDEX.stat().st_mtime_ns,tuple((f.parent.name,f.stat().st_mtime_ns) for f in folders))
+    states=sorted((BASE/'december_2026').glob('*/recalc.json'))
+    stamp=(tuple((f.parent.name,f.stat().st_mtime_ns) for f in states),INDEX.stat().st_mtime_ns,tuple((f.parent.name,f.stat().st_mtime_ns) for f in folders))
     if stamp!=_stamp:
         _cached=json.loads(INDEX.read_text(encoding='utf8'))
         for f in folders:
@@ -222,6 +223,18 @@ def load():
                 _cached['ages'][age]=dict(final['ages'][age],period=final['period'],final=True)
             except (OSError,ValueError,KeyError):
                 continue
+        for f in states:
+            age=f.parent.name
+            if age not in _cached['ages']:continue
+            state=json.loads(f.read_text())
+            current=_cached['ages'][age]
+            if not state.get('done'):
+                current.update(final=False,period=_cached['period'])
+                continue
+            latest=json.loads((f.parent/'recalculated'/'annual.json').read_text())['ages'][age]
+            if latest['total']['games']>=current['total']['games'] and latest['sources'].get('fhspb',0)>=current.get('sources',{}).get('fhspb',0):
+                current=_cached['ages'][age]=latest
+            current.update(final=True,period=current['span'][-10:])
         _stamp=stamp
     return _cached
 
