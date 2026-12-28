@@ -74510,3 +74510,4 @@
 28.12 09:10:01 запуск health_check.py
 28.12 09:10:01 запуск post_standings.py
 28.12 09:10:01 запуск post_schedule.py
+28.12 09:11:00 запуск live_watcher.py
