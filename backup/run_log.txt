@@ -74199,3 +74199,4 @@
 28.12 05:50:01 запуск health_check.py
 28.12 05:50:01 запуск post_standings.py
 28.12 05:50:01 запуск post_schedule.py
+28.12 05:51:00 запуск live_watcher.py
