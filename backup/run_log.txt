@@ -76189,3 +76189,7 @@
 29.12 22:48:00 запуск post_schedule.py
 29.12 22:48:00 запуск live_watcher.py
 29.12 22:49:00 запуск live_watcher.py
+29.12 22:50:00 запуск post_standings.py
+29.12 22:50:00 запуск health_check.py
+29.12 22:50:00 запуск live_watcher.py
+29.12 22:50:00 запуск post_schedule.py
