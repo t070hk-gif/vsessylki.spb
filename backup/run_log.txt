@@ -76775,3 +76775,6 @@
 30.12 11:30:01 запуск health_check.py
 30.12 11:30:01 запуск post_standings.py
 30.12 11:30:01 запуск live_watcher.py
+30.12 11:31:00 запуск live_watcher.py
+30.12 11:32:00 запуск live_watcher.py
+30.12 11:32:00 запуск post_schedule.py
