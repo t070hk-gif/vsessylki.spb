@@ -78903,3 +78903,4 @@
 01.01 21:40:00 запуск post_standings.py
 01.01 21:40:00 запуск health_check.py
 01.01 21:40:00 запуск post_schedule.py
+01.01 21:41:01 запуск live_watcher.py
