@@ -79154,3 +79154,5 @@
 02.01 00:56:00 запуск post_schedule.py
 02.01 00:56:00 запуск live_watcher.py
 02.01 00:57:00 запуск live_watcher.py
+02.01 00:58:00 запуск post_schedule.py
+02.01 00:58:00 запуск live_watcher.py
