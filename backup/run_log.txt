@@ -78490,3 +78490,5 @@
 01.01 15:16:00 запуск live_watcher.py
 01.01 15:16:00 запуск post_schedule.py
 01.01 15:17:00 запуск live_watcher.py
+01.01 15:18:00 запуск post_schedule.py
+01.01 15:18:00 запуск live_watcher.py
