@@ -78515,3 +78515,5 @@
 01.01 15:30:01 запуск health_check.py
 01.01 15:30:01 запуск live_watcher.py
 01.01 15:31:00 запуск live_watcher.py
+01.01 15:32:00 запуск live_watcher.py
+01.01 15:32:00 запуск post_schedule.py
