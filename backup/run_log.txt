@@ -79196,3 +79196,5 @@
 02.01 01:20:01 запуск health_check.py
 02.01 01:20:01 запуск live_watcher.py
 02.01 01:21:00 запуск live_watcher.py
+02.01 01:22:00 запуск live_watcher.py
+02.01 01:22:00 запуск post_schedule.py
