@@ -79438,3 +79438,16 @@
 02.01 14:28:00 запуск live_watcher.py
 02.01 14:28:00 запуск post_schedule.py
 02.01 14:29:00 запуск live_watcher.py
+02.01 14:30:00 запуск post_standings.py
+02.01 14:30:00 запуск health_check.py
+02.01 14:30:00 запуск live_watcher.py
+02.01 14:30:00 запуск post_schedule.py
+02.01 14:31:00 запуск live_watcher.py
+02.01 14:32:00 запуск live_watcher.py
+02.01 14:32:00 запуск post_schedule.py
+02.01 14:33:00 запуск live_watcher.py
+02.01 14:34:00 пропуск post_schedule.py: синхронизация 344 с назад
+02.01 14:34:00 пропуск live_watcher.py: синхронизация 344 с назад
+02.01 14:35:00 пропуск live_watcher.py: синхронизация 404 с назад
+02.01 14:36:00 пропуск live_watcher.py: синхронизация 464 с назад
+02.01 14:36:00 пропуск post_schedule.py: синхронизация 464 с назад
