@@ -79418,3 +79418,6 @@
 02.01 14:16:00 запуск post_schedule.py
 02.01 14:16:00 запуск live_watcher.py
 02.01 14:17:00 запуск live_watcher.py
+02.01 14:18:00 запуск live_watcher.py
+02.01 14:18:00 запуск post_schedule.py
+02.01 14:19:00 запуск live_watcher.py
