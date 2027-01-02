@@ -79912,3 +79912,4 @@
 02.01 19:40:01 запуск post_standings.py
 02.01 19:40:01 запуск live_watcher.py
 02.01 19:40:01 запуск post_schedule.py
+02.01 19:41:00 запуск live_watcher.py
