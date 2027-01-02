@@ -80038,3 +80038,5 @@
 02.01 20:54:00 запуск live_watcher.py
 02.01 20:54:00 запуск post_schedule.py
 02.01 20:55:00 запуск live_watcher.py
+02.01 20:56:00 запуск live_watcher.py
+02.01 20:56:00 запуск post_schedule.py
